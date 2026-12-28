@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -28,6 +29,9 @@ THEME_COLORS_FILE = DATA_DIR / "theme_colors.json"
 CATEGORIES_FILE = DATA_DIR / "categories.json"
 AI_READING_ORDERS_FILE = DATA_DIR / "ai_reading_orders.json"
 PREREQUISITES_FILE = DATA_DIR / "prerequisites.json"
+REMOTE_CATALOG_FILE = DATA_DIR / "remote_catalog.json"
+CUSTOM_LISTS_FILE = DATA_DIR / "custom_lists.json"
+BOOKMARKS_FILE = DATA_DIR / "bookmarks.json"
 
 VALID_CATEGORIES = ("Marvel", "DC", "Manga", "Bağımsız", "Kitap")
 
@@ -100,6 +104,19 @@ class ConfigService:
                 return saved
             return os.getenv("UNRAR_TOOL", "").strip()
 
+    def get_remote_archive_url(self) -> str:
+        with _lock:
+            raw = self._load_raw_config()
+            saved = str(raw.get("remote_archive_url", "")).strip()
+            if saved:
+                return saved
+            return os.getenv("REMOTE_ARCHIVE_URL", "").strip()
+
+    def get_tutorial_seen(self) -> bool:
+        with _lock:
+            raw = self._load_raw_config()
+            return bool(raw.get("tutorial_seen", False))
+
     def get_gemini_model(self) -> str:
         with _lock:
             raw = self._load_raw_config()
@@ -126,6 +143,8 @@ class ConfigService:
             "library_path": self.get_library_path(),
             "gemini_model": self.get_gemini_model(),
             "unrar_path": self.get_unrar_path(),
+            "remote_archive_url": self.get_remote_archive_url(),
+            "tutorial_seen": self.get_tutorial_seen(),
             "has_api_key": bool(api_key),
             "api_key_source": source,
             "api_key_masked": mask_api_key(api_key) if api_key else "",
@@ -139,6 +158,8 @@ class ConfigService:
         clear_api_key: bool = False,
         gemini_model: str | None = None,
         unrar_path: str | None = None,
+        remote_archive_url: str | None = None,
+        tutorial_seen: bool | None = None,
     ) -> dict[str, Any]:
         with _lock:
             raw = self._load_raw_config()
@@ -160,6 +181,12 @@ class ConfigService:
 
             if unrar_path is not None:
                 raw["unrar_path"] = unrar_path.strip()
+
+            if remote_archive_url is not None:
+                raw["remote_archive_url"] = remote_archive_url.strip()
+
+            if tutorial_seen is not None:
+                raw["tutorial_seen"] = bool(tutorial_seen)
 
             _write_json(CONFIG_FILE, raw)
 
@@ -342,3 +369,145 @@ class ConfigService:
             all_prereqs[key] = stored
             _write_json(PREREQUISITES_FILE, all_prereqs)
             return stored
+
+    # --- Özel Kategoriler & Listeler ---
+
+    def get_custom_lists(self) -> list[dict[str, Any]]:
+        with _lock:
+            raw = _read_json(CUSTOM_LISTS_FILE, {"lists": []})
+            items = raw.get("lists")
+            if isinstance(items, list):
+                return [x for x in items if isinstance(x, dict)]
+            return []
+
+    def create_custom_list(self, name: str) -> dict[str, Any]:
+        cleaned = " ".join(str(name or "").split()).strip()
+        if not cleaned:
+            raise ValueError("Liste adı boş olamaz.")
+        if len(cleaned) > 48:
+            raise ValueError("Liste adı en fazla 48 karakter olabilir.")
+
+        with _lock:
+            raw = _read_json(CUSTOM_LISTS_FILE, {"lists": []})
+            lists = raw.get("lists") if isinstance(raw.get("lists"), list) else []
+            for existing in lists:
+                if (
+                    isinstance(existing, dict)
+                    and str(existing.get("name", "")).strip().lower() == cleaned.lower()
+                ):
+                    raise ValueError("Bu isimde bir liste zaten mevcut.")
+
+            seed = f"{cleaned.lower()}:{time.time()}"
+            list_id = f"list-{hashlib.sha1(seed.encode('utf-8')).hexdigest()[:8]}"
+            entry = {
+                "id": list_id,
+                "name": cleaned,
+                "item_keys": [],
+                "created_at": time.time(),
+            }
+            lists.append(entry)
+            _write_json(CUSTOM_LISTS_FILE, {"lists": lists})
+            return entry
+
+    def delete_custom_list(self, list_id: str) -> list[dict[str, Any]]:
+        with _lock:
+            raw = _read_json(CUSTOM_LISTS_FILE, {"lists": []})
+            lists = raw.get("lists") if isinstance(raw.get("lists"), list) else []
+            filtered = [
+                x for x in lists if isinstance(x, dict) and str(x.get("id", "")) != list_id
+            ]
+            _write_json(CUSTOM_LISTS_FILE, {"lists": filtered})
+            return filtered
+
+    def update_custom_list_items(self, list_id: str, item_keys: list[str]) -> dict[str, Any]:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for raw_key in item_keys:
+            k = str(raw_key or "").strip()
+            if k and k not in seen:
+                seen.add(k)
+                deduped.append(k)
+
+        with _lock:
+            raw = _read_json(CUSTOM_LISTS_FILE, {"lists": []})
+            lists = raw.get("lists") if isinstance(raw.get("lists"), list) else []
+            target: dict[str, Any] | None = None
+            for entry in lists:
+                if isinstance(entry, dict) and str(entry.get("id", "")) == list_id:
+                    entry["item_keys"] = deduped
+                    entry["updated_at"] = time.time()
+                    target = dict(entry)
+                    break
+            if target is None:
+                raise KeyError("Belirtilen özel liste bulunamadı.")
+            _write_json(CUSTOM_LISTS_FILE, {"lists": lists})
+            return target
+
+    # --- Yer İmleri (Sayfa Kaydetme) ---
+
+    def get_bookmarks(self, comic_id: str) -> list[dict[str, Any]]:
+        if not comic_id:
+            return []
+        with _lock:
+            raw = _read_json(BOOKMARKS_FILE, {})
+            entries = raw.get(comic_id)
+            if not isinstance(entries, list):
+                return []
+            cleaned = [x for x in entries if isinstance(x, dict) and isinstance(x.get("page"), int)]
+            cleaned.sort(key=lambda x: int(x["page"]))
+            return cleaned
+
+    def toggle_bookmark(self, comic_id: str, page: int, label: str = "") -> dict[str, Any]:
+        if not comic_id:
+            raise ValueError("Geçersiz eser kimliği.")
+        page_num = max(0, int(page))
+        clean_label = str(label or "").strip()
+
+        with _lock:
+            raw = _read_json(BOOKMARKS_FILE, {})
+            entries = raw.get(comic_id)
+            current = (
+                [x for x in entries if isinstance(x, dict) and isinstance(x.get("page"), int)]
+                if isinstance(entries, list)
+                else []
+            )
+            exists = any(int(x["page"]) == page_num for x in current)
+            if exists:
+                updated = [x for x in current if int(x["page"]) != page_num]
+                bookmarked = False
+            else:
+                updated = current + [
+                    {
+                        "page": page_num,
+                        "label": clean_label or f"Sayfa {page_num + 1}",
+                        "updated_at": time.time(),
+                    }
+                ]
+                bookmarked = True
+
+            updated.sort(key=lambda x: int(x["page"]))
+            if updated:
+                raw[comic_id] = updated
+            else:
+                raw.pop(comic_id, None)
+            _write_json(BOOKMARKS_FILE, raw)
+            return {"bookmarked": bookmarked, "page": page_num, "bookmarks": updated}
+
+    def delete_bookmark(self, comic_id: str, page: int) -> list[dict[str, Any]]:
+        page_num = max(0, int(page))
+        with _lock:
+            raw = _read_json(BOOKMARKS_FILE, {})
+            entries = raw.get(comic_id)
+            current = (
+                [x for x in entries if isinstance(x, dict) and isinstance(x.get("page"), int)]
+                if isinstance(entries, list)
+                else []
+            )
+            updated = [x for x in current if int(x["page"]) != page_num]
+            updated.sort(key=lambda x: int(x["page"]))
+            if updated:
+                raw[comic_id] = updated
+            else:
+                raw.pop(comic_id, None)
+            _write_json(BOOKMARKS_FILE, raw)
+            return updated

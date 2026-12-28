@@ -50,6 +50,8 @@
           <button class="seg-btn" data-category-filter="Manga" type="button">Manga</button>
           <button class="seg-btn" data-category-filter="Bağımsız" type="button">Bağımsız</button>
           <button class="seg-btn" data-category-filter="Kitap" type="button">Kitap</button>
+          <span id="customCategoryPills" class="custom-category-pills"></span>
+          <button id="openCustomListsBtn" class="seg-btn seg-add-btn" type="button" title="Özel Kategoriler ve Listeler" aria-label="Özel Kategoriler ve Listeler">+</button>
         </div>
 
         <div class="topbar-right">
@@ -82,6 +84,7 @@
             <button class="seg-btn active" data-view-mode="series" type="button">Seriler</button>
             <button class="seg-btn" data-view-mode="all" type="button">Tümü</button>
             <button class="seg-btn" data-view-mode="orders" type="button">Okuma Sıraları</button>
+            <button class="seg-btn" data-view-mode="archive" type="button">Arşiv</button>
           </div>
 
           <select id="formatFilterSelect" class="select-input hide-sm" aria-label="Format filtresi" title="Formata göre filtrele">
@@ -97,6 +100,15 @@
             <option value="recent">Son Okunan</option>
             <option value="pages-desc">Sayfa Sayısı</option>
           </select>
+
+          <button id="downloadsToggleBtn" class="btn btn-secondary btn-sm downloads-trigger hidden" type="button" title="İndirme Yöneticisi" aria-label="İndirme Yöneticisi">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="downloadsBadgeCount" class="downloads-badge-count">0</span>
+          </button>
 
           <button id="openGuideBtn" class="icon-btn guide-trigger" type="button" title="Kullanım Rehberi ve Kısayollar" aria-label="Kullanım Rehberi">
             <span class="guide-trigger-glyph" aria-hidden="true">?</span>
@@ -317,6 +329,88 @@
           <div id="orderItemsList" class="order-items-list"></div>
         </div>
       </section>
+
+      <!-- ARŞİV / İNDİRME GÖRÜNÜMÜ -->
+      <section id="archiveSection" class="archive-section hidden" aria-label="Arşiv">
+        <div class="archive-toolbar">
+          <div class="archive-toolbar-left">
+            <h2 class="archive-heading">Arşiv</h2>
+            <span id="archiveSourceMeta" class="archive-meta"></span>
+          </div>
+
+          <div class="archive-toolbar-right">
+            <div class="archive-search-box">
+              <svg class="icon-xs search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="archiveSearchInput" type="search" placeholder="Arşivde ara..." autocomplete="off" />
+            </div>
+
+            <button id="refreshArchiveBtn" class="icon-btn" type="button" title="Arşiv listesini yenile" aria-label="Arşiv listesini yenile">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+            </button>
+
+            <button id="archiveSettingsBtn" class="btn btn-secondary btn-sm" type="button">
+              <span>Kaynak Ayarla</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="archive-controls-bar">
+          <div id="archiveCategoryToggle" class="segmented-group archive-category-filter" role="group" aria-label="Arşiv kategori filtresi">
+            <button class="seg-btn active" data-archive-category="all" type="button">Tümü</button>
+            <button class="seg-btn" data-archive-category="Marvel" type="button">Marvel</button>
+            <button class="seg-btn" data-archive-category="DC" type="button">DC</button>
+            <button class="seg-btn" data-archive-category="Manga" type="button">Manga</button>
+            <button class="seg-btn" data-archive-category="Bağımsız" type="button">Bağımsız</button>
+            <button class="seg-btn" data-archive-category="Kitap" type="button">Kitap</button>
+          </div>
+
+          <div class="archive-controls-right">
+            <div id="archiveViewToggle" class="segmented-group" role="group" aria-label="Arşiv gruplama düzeni">
+              <button class="seg-btn active" data-archive-group-mode="series" type="button">Serilere Göre</button>
+              <button class="seg-btn" data-archive-group-mode="flat" type="button">Tüm Dosyalar</button>
+            </div>
+
+            <button id="archiveOpenDownloadsBtn" class="btn btn-secondary btn-sm" type="button">
+              <span>İndirmeler</span>
+              <span id="archiveDownloadsCount" class="archive-dl-count hidden">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="archiveNoFolderNotice" class="warning-banner archive-notice hidden">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <div class="warning-text">
+            İndirme yapabilmek için önce bir kütüphane klasörü seçin.
+          </div>
+          <button id="archiveSelectFolderBtn" class="btn btn-secondary btn-sm" type="button">
+            Klasör Seç
+          </button>
+        </div>
+
+        <div id="archiveLoading" class="state-box hidden">
+          <div class="spinner"></div>
+          <p>Arşiv listesi yükleniyor...</p>
+        </div>
+
+        <div id="archiveError" class="ai-error archive-error hidden"></div>
+
+        <div id="archiveEmpty" class="state-box empty-state hidden">
+          <h2>Eşleşen Öğe Bulunamadı</h2>
+          <p id="archiveEmptyDesc">Katalogda şu an gösterilecek kayıt yok.</p>
+        </div>
+
+        <div id="archiveList" class="archive-list"></div>
+      </section>
     </main>
   </div>
 
@@ -350,23 +444,87 @@
           <button class="seg-btn" data-fit="original" type="button" title="Orijinal boyut">Orijinal</button>
         </div>
 
-        <div class="zoom-group">
-          <button id="zoomOutBtn" class="icon-btn" type="button" title="Uzaklaştır (-)">
-            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
-          <button id="zoomResetBtn" class="zoom-label" type="button" title="Yakınlaştırmayı sıfırla (0)">100%</button>
-          <button id="zoomInBtn" class="icon-btn" type="button" title="Yakınlaştır (+)">
-            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
+        <div class="zoom-control-wrap">
+          <div class="zoom-group">
+            <button id="zoomOutBtn" class="icon-btn" type="button" title="Uzaklaştır (-)">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+            <button id="zoomResetBtn" class="zoom-label" type="button" title="Yakınlaştırma panelini aç (0 ile sıfırla)">100%</button>
+            <button id="zoomInBtn" class="icon-btn" type="button" title="Yakınlaştır (+)">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+          </div>
+
+          <div id="zoomPopover" class="zoom-popover hidden" role="dialog" aria-label="Yakınlaştırma Ayarları">
+            <div class="zoom-presets-grid">
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="50">50%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="75">75%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="90">90%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="100">100%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="125">125%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="150">150%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="175">175%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="200">200%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="250">250%</button>
+              <button type="button" class="zoom-preset-btn" data-zoom-preset="300">300%</button>
+            </div>
+            <div class="zoom-slider-row">
+              <input id="zoomRangeSlider" type="range" min="50" max="300" step="5" value="100" aria-label="Yakınlaştırma oranı" />
+              <span id="zoomSliderValue" class="zoom-slider-val">100%</span>
+            </div>
+            <form id="zoomCustomForm" class="zoom-custom-form">
+              <input id="zoomCustomInput" type="number" min="25" max="400" step="1" placeholder="%" aria-label="Özel yüzde" />
+              <button type="submit" class="btn btn-primary btn-sm">Uygula</button>
+            </form>
+          </div>
         </div>
       </div>
 
       <div class="reader-right">
+        <button id="autoScrollBtn" class="icon-btn" type="button" title="Otomatik kaydırma (Dikey Akış)" aria-label="Otomatik kaydırma">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <line x1="12" y1="4" x2="12" y2="18" />
+            <polyline points="7 13 12 18 17 13" />
+            <line x1="6" y1="21" x2="18" y2="21" />
+          </svg>
+        </button>
+
+        <button id="magnifierBtn" class="icon-btn" type="button" title="Büyüteç aracı" aria-label="Büyüteç aracı">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <line x1="11" y1="8" x2="11" y2="14" />
+            <line x1="8" y1="11" x2="14" y2="11" />
+          </svg>
+        </button>
+
+        <div class="bookmark-control-wrap">
+          <div class="bookmark-group">
+            <button id="bookmarkBtn" class="icon-btn bookmark-btn" type="button" title="Sayfayı yer imine ekle/kaldır (B)" aria-label="Yer imi ekle veya kaldır">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+            </button>
+            <button id="bookmarkListBtn" class="bookmark-list-trigger" type="button" title="Kayıtlı yer imleri" aria-label="Kayıtlı yer imleri">
+              <span id="bookmarkCountBadge">0</span>
+            </button>
+          </div>
+
+          <div id="bookmarksPopover" class="bookmarks-popover hidden" role="dialog" aria-label="Yer İmleri">
+            <div class="bookmarks-popover-header">
+              <span>Yer İmleri</span>
+              <span class="bookmarks-kbd-hint">B</span>
+            </div>
+            <div id="bookmarksEmpty" class="bookmarks-empty">Bu eserde kayıtlı yer imi yok.</div>
+            <div id="bookmarksList" class="bookmarks-list"></div>
+          </div>
+        </div>
+
         <button id="toggleTranslateBtn" class="btn btn-secondary btn-sm" type="button" title="Sayfayı veya konuşma balonunu çevir">
           <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M5 8l6 6" />
@@ -386,7 +544,7 @@
           </svg>
           <span>Bu Karakter Kim?</span>
         </button>
-        <button id="fullscreenBtn" class="icon-btn" type="button" title="Tam ekran (F)">
+        <button id="fullscreenBtn" class="icon-btn" type="button" title="Tam ekran (F / F11)">
           <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <polyline points="15 3 21 3 21 9" />
             <polyline points="9 21 3 21 3 15" />
@@ -416,6 +574,28 @@
           </button>
         </div>
         <div id="cropSelectionBox" class="crop-selection-box hidden" aria-hidden="true"></div>
+        <div id="magnifierLens" class="magnifier-lens hidden" aria-hidden="true"></div>
+
+        <!-- Otomatik Kaydırma Kontrol Çubuğu -->
+        <div id="autoScrollBar" class="auto-scroll-bar hidden" role="region" aria-label="Otomatik kaydırma kontrolleri">
+          <div class="auto-scroll-presets">
+            <button type="button" class="seg-btn" data-scroll-speed="35">Yavaş</button>
+            <button type="button" class="seg-btn active" data-scroll-speed="75">Orta</button>
+            <button type="button" class="seg-btn" data-scroll-speed="140">Hızlı</button>
+          </div>
+          <div class="auto-scroll-fine">
+            <button id="autoScrollSlowerBtn" class="icon-btn" type="button" title="Yavaşlat">−</button>
+            <span id="autoScrollSpeedLabel" class="auto-scroll-speed-label">75 px/s</span>
+            <button id="autoScrollFasterBtn" class="icon-btn" type="button" title="Hızlandır">+</button>
+          </div>
+          <button id="autoScrollPauseBtn" class="btn btn-secondary btn-sm" type="button">Duraklat</button>
+          <button id="autoScrollCloseBtn" class="icon-btn" type="button" title="Otomatik kaydırmayı kapat" aria-label="Kapat">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
 
         <div id="pageLoader" class="page-loader hidden">
           <div class="spinner"></div>
@@ -735,6 +915,19 @@
           />
         </div>
 
+        <div class="form-group">
+          <label for="settingsRemoteArchiveUrl" class="field-label">Uzak Arşiv Linki (Opsiyonel)</label>
+          <input
+            id="settingsRemoteArchiveUrl"
+            type="text"
+            placeholder="JSON katalog URL'si veya MEGA klasör/dosya linki"
+            autocomplete="off"
+          />
+          <p class="field-help">
+            Boş bırakılırsa yerel <code>data/remote_catalog.json</code> kataloğu kullanılır.
+          </p>
+        </div>
+
         <div class="modal-footer no-pad">
           <button type="button" class="btn btn-ghost" data-close-modal="settingsModal">Vazgeç</button>
           <button type="submit" class="btn btn-primary">Kaydet</button>
@@ -798,12 +991,69 @@
     </div>
   </div>
 
+  <!-- ÖZEL KATEGORİLER & LİSTELER MODALI -->
+  <div id="customListsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="customListsModalTitle">
+    <div class="modal-card custom-lists-modal">
+      <div class="modal-header">
+        <h3 id="customListsModalTitle">Özel Kategoriler &amp; Listeler</h3>
+        <button class="icon-btn modal-close" data-close-modal="customListsModal" type="button" aria-label="Kapat">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body custom-lists-body">
+        <form id="createCustomListForm" class="custom-lists-form">
+          <input
+            id="customListNameInput"
+            type="text"
+            maxlength="48"
+            placeholder="Yeni liste adı... (örn. Star Wars, Vertigo, Seinen)"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary btn-sm">Oluştur</button>
+        </form>
+
+        <div class="custom-lists-layout">
+          <div class="custom-lists-col">
+            <div class="custom-lists-col-title">Listelerim</div>
+            <div id="customListsSidebar" class="custom-lists-sidebar"></div>
+          </div>
+
+          <div class="custom-lists-col custom-lists-editor-col">
+            <div class="custom-lists-editor-head">
+              <span id="customListEditorTitle" class="custom-lists-col-title">Bir liste seçin</span>
+              <input
+                id="customListItemSearch"
+                type="search"
+                class="custom-list-search hidden"
+                placeholder="Seri veya kitap ara..."
+                autocomplete="off"
+              />
+            </div>
+            <div id="customListItemsGrid" class="custom-list-items-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- KULLANIM REHBERİ VE KISAYOLLAR MODALI -->
   <div id="guideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guideStepTitle">
     <div class="modal-card guide-card">
       <div class="guide-header">
-        <span id="guideStepCounter" class="guide-step-counter">Adım 1 / 4</span>
-        <button id="guideSkipBtn" class="btn btn-ghost btn-sm" type="button">Atla</button>
+        <span id="guideStepCounter" class="guide-step-counter">Adım 1 / 5</span>
+        <div class="guide-header-actions">
+          <button id="guideSkipBtn" class="btn btn-ghost btn-sm" type="button">Atla</button>
+          <button id="guideCloseBtn" class="icon-btn" type="button" title="Kapat (Esc)" aria-label="Kapat">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div id="guideStepDots" class="guide-progress-bars" role="tablist" aria-label="Rehber adımları">
@@ -811,6 +1061,7 @@
         <button type="button" class="guide-dot" data-guide-step="1" aria-label="Adım 2"></button>
         <button type="button" class="guide-dot" data-guide-step="2" aria-label="Adım 3"></button>
         <button type="button" class="guide-dot" data-guide-step="3" aria-label="Adım 4"></button>
+        <button type="button" class="guide-dot" data-guide-step="4" aria-label="Adım 5"></button>
       </div>
 
       <div class="guide-body">
@@ -894,6 +1145,30 @@
       <div id="translateResult" class="translate-result hidden"></div>
     </div>
   </div>
+
+  <!-- İNDİRME YÖNETİCİSİ PANELİ -->
+  <aside id="downloadManagerDrawer" class="download-manager hidden" role="dialog" aria-label="İndirme Yöneticisi">
+    <div class="dm-header">
+      <div class="dm-header-meta">
+        <h3 class="dm-title">İndirme Yöneticisi</h3>
+        <span id="downloadManagerSummary" class="dm-summary"></span>
+      </div>
+      <div class="dm-header-actions">
+        <button id="clearFinishedDownloadsBtn" class="btn btn-ghost btn-sm" type="button">Temizle</button>
+        <button id="closeDownloadManagerBtn" class="icon-btn" type="button" title="Kapat (Esc)" aria-label="Kapat">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="dm-body">
+      <div id="downloadManagerEmpty" class="dm-empty">Aktif veya bekleyen indirme yok.</div>
+      <div id="downloadManagerList" class="dm-list"></div>
+    </div>
+  </aside>
 
   <!-- BİLDİRİM TOAST -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>

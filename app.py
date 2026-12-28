@@ -21,6 +21,7 @@ from services.ai_service import (
     translate_comic_image,
     translate_contextual_text,
 )
+from services.archive_download_service import ArchiveDownloadService
 from services.archive_service import (
     ArchiveService,
     browse_filesystem,
@@ -34,6 +35,10 @@ STATIC_DIR = RESOURCE_DIR / "static"
 
 config_service = ConfigService()
 archive_service = ArchiveService(custom_unrar_path=config_service.get_unrar_path())
+download_service = ArchiveDownloadService(
+    config_service=config_service,
+    archive_service=archive_service,
+)
 _theme_locks_guard = threading.Lock()
 _theme_locks: dict[str, threading.Lock] = {}
 _classify_lock = threading.Lock()
@@ -65,6 +70,29 @@ class SettingsUpdateRequest(BaseModel):
     clear_api_key: bool = False
     gemini_model: str | None = None
     unrar_path: str | None = None
+    remote_archive_url: str | None = None
+    tutorial_seen: bool | None = None
+
+
+class RemoteDownloadRequest(BaseModel):
+    item_id: str
+
+
+class RemoteBatchDownloadRequest(BaseModel):
+    item_ids: list[str] = Field(default_factory=list)
+
+
+class CustomListCreateRequest(BaseModel):
+    name: str
+
+
+class CustomListItemsRequest(BaseModel):
+    item_keys: list[str] = Field(default_factory=list)
+
+
+class BookmarkToggleRequest(BaseModel):
+    page: int = Field(ge=0)
+    label: str = ""
 
 
 class ProgressUpdateRequest(BaseModel):
@@ -179,10 +207,15 @@ def update_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
         clear_api_key=payload.clear_api_key,
         gemini_model=payload.gemini_model,
         unrar_path=payload.unrar_path,
+        remote_archive_url=payload.remote_archive_url,
+        tutorial_seen=payload.tutorial_seen,
     )
 
     if payload.unrar_path is not None:
         archive_service.configure_rar_tool(updated["unrar_path"])
+
+    if payload.remote_archive_url is not None:
+        download_service.clear_catalog_cache()
 
     return {
         "settings": updated,
@@ -191,6 +224,12 @@ def update_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
             "genai_installed": is_genai_installed(),
         },
     }
+
+
+@app.post("/api/tutorial/seen")
+def mark_tutorial_seen() -> dict[str, Any]:
+    updated = config_service.update_settings(tutorial_seen=True)
+    return {"ok": True, "tutorial_seen": updated["tutorial_seen"]}
 
 
 @app.get("/api/browse")
@@ -1080,6 +1119,138 @@ def ai_translate(payload: TranslateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+# --- Uzak Arşiv & İndirme Uç Noktaları ---
+
+
+@app.get("/api/remote/catalog")
+def get_remote_catalog(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    try:
+        return download_service.get_catalog(refresh=refresh)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Arşiv listesi alınamadı: {exc}")
+
+
+@app.post("/api/remote/download")
+def start_remote_download(payload: RemoteDownloadRequest) -> dict[str, Any]:
+    try:
+        return download_service.start_download(payload.item_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"İndirme başlatılamadı: {exc}")
+
+
+@app.post("/api/remote/download/batch")
+def start_remote_batch_download(payload: RemoteBatchDownloadRequest) -> dict[str, Any]:
+    try:
+        return download_service.start_batch_download(payload.item_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Toplu indirme başlatılamadı: {exc}")
+
+
+@app.get("/api/remote/queue")
+def get_remote_download_queue() -> dict[str, Any]:
+    return download_service.get_queue()
+
+
+@app.post("/api/remote/cancel/{item_id}")
+def cancel_remote_download(item_id: str) -> dict[str, Any]:
+    return download_service.cancel_download(item_id)
+
+
+@app.post("/api/remote/retry/{item_id}")
+def retry_remote_download(item_id: str) -> dict[str, Any]:
+    try:
+        return download_service.retry_download(item_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"İndirme yeniden başlatılamadı: {exc}")
+
+
+@app.post("/api/remote/queue/clear")
+def clear_remote_download_queue() -> dict[str, Any]:
+    return download_service.clear_finished_jobs()
+
+
+@app.get("/api/remote/status/{item_id}")
+def get_remote_download_status(item_id: str) -> dict[str, Any]:
+    return download_service.get_status(item_id)
+
+
+# --- Özel Kategoriler & Listeler Uç Noktaları ---
+
+
+@app.get("/api/lists")
+def get_custom_lists() -> dict[str, Any]:
+    return {"ok": True, "lists": config_service.get_custom_lists()}
+
+
+@app.post("/api/lists")
+def create_custom_list(payload: CustomListCreateRequest) -> dict[str, Any]:
+    try:
+        created = config_service.create_custom_list(payload.name)
+        return {"ok": True, "list": created, "lists": config_service.get_custom_lists()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/lists/{list_id}")
+def delete_custom_list(list_id: str) -> dict[str, Any]:
+    updated = config_service.delete_custom_list(list_id)
+    return {"ok": True, "lists": updated}
+
+
+@app.post("/api/lists/{list_id}/items")
+def update_custom_list_items(list_id: str, payload: CustomListItemsRequest) -> dict[str, Any]:
+    try:
+        updated_list = config_service.update_custom_list_items(list_id, payload.item_keys)
+        return {"ok": True, "list": updated_list, "lists": config_service.get_custom_lists()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- Yer İmleri (Sayfa Kaydetme) Uç Noktaları ---
+
+
+@app.get("/api/comics/{comic_id}/bookmarks")
+def get_comic_bookmarks(comic_id: str) -> dict[str, Any]:
+    return {"ok": True, "bookmarks": config_service.get_bookmarks(comic_id)}
+
+
+@app.post("/api/comics/{comic_id}/bookmarks/toggle")
+def toggle_comic_bookmark(comic_id: str, payload: BookmarkToggleRequest) -> dict[str, Any]:
+    try:
+        result = config_service.toggle_bookmark(comic_id, payload.page, payload.label)
+        return {"ok": True, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/comics/{comic_id}/bookmarks/{page}")
+def delete_comic_bookmark(comic_id: str, page: int) -> dict[str, Any]:
+    updated = config_service.delete_bookmark(comic_id, page)
+    return {"ok": True, "bookmarks": updated}
 
 
 if __name__ == "__main__":

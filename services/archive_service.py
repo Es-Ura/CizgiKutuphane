@@ -120,60 +120,510 @@ def normalize_series_key(title: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def parse_comic_series(raw_title: str, relative_folder: str = "") -> dict[str, Any]:
-    """Dosya adından temiz seri başlığı, eşleştirme anahtarı ve sayı numarasını çıkarır."""
+def _is_likely_year(num_str: str) -> bool:
+    """4 haneli 1900-2199 arası sayıları (ör. 1984, 2099) yıl/isim parçası olarak korur."""
+    if len(num_str) != 4 or num_str.startswith("0"):
+        return False
+    try:
+        val = int(num_str)
+        return 1900 <= val <= 2199
+    except ValueError:
+        return False
+
+
+def _pick_display_title(candidates: list[str], fallback: str) -> str:
+    """Aynı serinin başlık adayları arasından en temiz görünen biçimi seçer."""
+    valid = [c.strip() for c in candidates if c and c.strip()]
+    if not valid:
+        return fallback
+    mixed_case = [c for c in valid if c != c.lower() and c != c.upper()]
+    pool = mixed_case or [c for c in valid if c != c.lower()] or valid
+    pool.sort(key=lambda s: (len(s), s.lower()))
+    return pool[0]
+
+
+GENERIC_CONTAINER_FOLDERS = {
+    "cizgi roman",
+    "cizgi romanlar",
+    "manga",
+    "mangalar",
+    "dc",
+    "dc comics",
+    "marvel",
+    "marvel comics",
+    "diger studyolar",
+    "bagimsiz",
+    "indie",
+    "kitap",
+    "kitaplar",
+    "e-kitap",
+    "ekitap",
+    "ebook",
+    "ebooks",
+    "roman",
+    "romanlar",
+    "pdf",
+    "cbr",
+    "cbz",
+    "epub",
+    "ciltler",
+    "bolumler",
+    "turkce",
+    "tr",
+    "eng",
+    "english",
+    "scan",
+    "arsiv",
+    "krizler",
+    "eventler",
+    "events",
+    "image",
+    "dark horse",
+    "vertigo",
+    "one shot",
+    "oneshot",
+    "tek sayilar",
+    "seriler",
+}
+
+GENERIC_VOLUME_WORDS = {
+    "cilt",
+    "ciltler",
+    "vol",
+    "volume",
+    "bolum",
+    "bolumler",
+    "sayi",
+    "sayilar",
+    "chapter",
+    "ch",
+    "part",
+    "kisim",
+    "kitap",
+    "book",
+    "issue",
+    "iss",
+    "tome",
+    "tpb",
+    "no",
+    "episode",
+    "ep",
+    "special",
+    "ozel",
+    "ekstra",
+    "extra",
+    "final",
+    "bonus",
+    "yarim",
+    "eksik",
+}
+
+BOOK_UNIVERSE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    (
+        "Buz ve Ateşin Şarkısı",
+        (
+            "game of thrones",
+            "taht oyunlari",
+            "buz ve ates",
+            "asoiaf",
+            "krallarin carpismasi",
+            "kiliclarin firtinasi",
+            "kargalarin ziyafeti",
+            "ejderhalarin dansi",
+            "ates ve kan",
+            "yedi krallik sovalye",
+        ),
+    ),
+    (
+        "Orta Dünya",
+        (
+            "yuzuklerin efendisi",
+            "lord of the rings",
+            "lotr",
+            "hobbit",
+            "silmarillion",
+            "bitmemis oykuler",
+            "hurin",
+            "beren",
+            "gondolin",
+            "orta dunya",
+            "tolkien",
+            "yuzuk kardesligi",
+            "iki kule",
+            "kralin donusu",
+        ),
+    ),
+    (
+        "Harry Potter",
+        (
+            "harry potter",
+            "felsefe tasi",
+            "sirlar odasi",
+            "azkaban tutsagi",
+            "ates kadehi",
+            "zumruduanka yoldasligi",
+            "melez prens",
+            "olum yadigarlari",
+            "hogwarts",
+        ),
+    ),
+    (
+        "The Witcher",
+        (
+            "witcher",
+            "son dilek",
+            "kader kilici",
+            "elflerin kani",
+            "nefret cagi",
+            "atesle imtihan",
+            "kirlangic kulesi",
+            "golun hanimi",
+            "firtina mevsimi",
+        ),
+    ),
+    (
+        "Zaman Çarkı",
+        (
+            "zaman carki",
+            "wheel of time",
+            "yeni bahar",
+            "dunyanin gozu",
+            "buyuk av",
+            "yenidogan ejder",
+            "golge yukseliyor",
+            "goklerin atesi",
+            "kaos lordu",
+            "kiliclar taci",
+            "hancerler yolu",
+            "kisin yuregi",
+            "alacakaranlik kavsagi",
+            "dusler hanceri",
+            "toplanan firtina",
+            "geceyarisi kuleleri",
+            "isigin anisi",
+        ),
+    ),
+    ("Dune", ("dune", "arrakis", "paul atreides")),
+    ("Yerdeniz", ("yerdeniz", "earthsea")),
+    (
+        "Vakıf",
+        (
+            "vakif serisi",
+            "vakif ve imparatorluk",
+            "ikinci vakif",
+            "vakif'in siniri",
+            "vakif ve dunya",
+            "vakif kurulurken",
+            "vakif ileri",
+            "foundation",
+        ),
+    ),
+    (
+        "Fırtınaışığı Arşivi",
+        (
+            "firtinaisigi",
+            "stormlight",
+            "krallarin yolu",
+            "parlayan sozler",
+            "oathbringer",
+            "savas ritmi",
+        ),
+    ),
+    (
+        "Sissoylu",
+        ("sissoylu", "mistborn", "son imparatorluk", "kusatma kuyusu", "caglarin kahramani"),
+    ),
+    ("Kralkatili Güncesi", ("kralkatili", "ruzgarin adi", "bilge adamin korkusu")),
+    ("Narnia Günlükleri", ("narnia",)),
+    (
+        "Percy Jackson",
+        (
+            "percy jackson",
+            "simsek hirsizi",
+            "canavarlar denizi",
+            "titanin laneti",
+            "labirent savasi",
+            "son olimposlu",
+        ),
+    ),
+    ("Açlık Oyunları", ("aclik oyunlari", "atesi yakalamak", "alayci kus")),
+]
+
+
+def _fold_tr(text: str) -> str:
+    lowered = (
+        str(text or "")
+        .replace("İ", "i")
+        .replace("I", "i")
+        .replace("ı", "i")
+        .lower()
+    )
+    return lowered.translate(str.maketrans("çğöşü", "cgosu"))
+
+
+def _format_series_casing(name: str) -> str:
+    """Tamamı büyük harfli uzun başlıkları (ör. BERSERK, KARA BUHRAN) başlık biçimine çevirir."""
+    cleaned = re.sub(r"\s+", " ", str(name or "")).strip(" -–—.:")
+    if not cleaned:
+        return ""
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    if len(letters) < 4:
+        return cleaned
+    if not all(ch.isupper() for ch in letters):
+        return cleaned
+
+    def _cap_word(word: str) -> str:
+        if not word:
+            return word
+        # Kısa bilinen kısaltmaları koru
+        if word.upper() in ("DC", "MCU", "II", "III", "IV", "VI", "VII", "VIII"):
+            return word.upper()
+        lowered = word.replace("İ", "i").lower()
+        return lowered[0].upper() + lowered[1:]
+
+    parts = re.split(r"(\s+|[-–—:/])", cleaned)
+    return "".join(_cap_word(p) if p and any(c.isalpha() for c in p) else p for p in parts)
+
+
+def _strip_leading_order_prefix(text: str) -> tuple[str, float | None]:
+    """Baştaki '7- BERSERK', '01. Bleach', '#04 - Kara Buhran' gibi sıra öneklerini temizler."""
+    raw = str(text or "").strip()
+    m = re.match(r"^\s*#?(\d+(?:\.\d+)?)\s*[-–—.:]+\s*(.+)$", raw)
+    if m:
+        num = _parse_number(m.group(1))
+        rest = m.group(2).strip(" -–—.:")
+        if rest:
+            return rest, num
+    return raw, None
+
+
+def _extract_series_from_folder(relative_folder: str) -> str:
+    """Üst klasör yolundan jenerik kategori/format klasörlerini atlayarak seri adını çıkarır."""
+    norm = str(relative_folder or "").replace("\\", "/")
+    segments = [seg.strip() for seg in norm.split("/") if seg.strip()]
+    if not segments:
+        return ""
+
+    fallback_cleaned = ""
+    for seg in reversed(segments):
+        cleaned = re.sub(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]", " ", seg)
+        cleaned = cleaned.replace("_", " ")
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—.:")
+        cleaned, _ = _strip_leading_order_prefix(cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—.:")
+        if not cleaned:
+            continue
+        if not fallback_cleaned:
+            fallback_cleaned = cleaned
+        folded = _fold_tr(cleaned)
+        if folded in GENERIC_CONTAINER_FOLDERS or re.fullmatch(r"\d+(?:\.\d+)?", folded):
+            continue
+        return _format_series_casing(cleaned)
+
+    return _format_series_casing(fallback_cleaned)
+
+
+def _detect_generic_volume_filename(raw_working: str) -> tuple[bool, float | None]:
+    """Dosya adı yalnızca jenerik cilt/bölüm/vol kalıbından (ör. 'Cilt 5 Yarım', 'Cilt 11-1 bölüm eksik') oluşuyor mu?"""
+    folded = _fold_tr(raw_working).strip(" -–—.:")
+    if not folded:
+        return True, None
+
+    # Salt sayı veya sayı aralığı: "01", "001", "01-05"
+    m_only_num = re.match(r"^#?(\d+(?:\.\d+)?)(?:\s*[-–—]\s*\d+(?:\.\d+)?)?$", folded)
+    if m_only_num:
+        return True, _parse_number(m_only_num.group(1))
+
+    # Jenerik belirteçle başlayan dosya adları: "Cilt 1", "Cilt 5 Yarım", "Cilt 11-1 bölüm eksik", "Vol. 02", "v01"
+    m_lead_kw = re.match(
+        r"^(?:cilt|vol(?:ume)?|bolum|sayi|chapter|ch|part|kisim|kitap|book|issue|iss|tome|tpb|episode|ep|no|#|v)\s*\.?\s*#?\s*(\d+(?:\.\d+)?)\b.*$",
+        folded,
+    )
+    if m_lead_kw:
+        return True, _parse_number(m_lead_kw.group(1))
+
+    # Tek başına jenerik kelime (ör. "Cilt", "Özel", "Final", "Bonus")
+    if folded in GENERIC_VOLUME_WORDS:
+        return True, None
+
+    return False, None
+
+
+def resolve_book_universe_series(
+    raw_title: str,
+    relative_folder: str = "",
+    file_format: str = "",
+    category: str = "",
+) -> str | None:
+    """Kitap kategorisindeki veya EPUB/PDF dosyalarındaki ortak evren/seri adını belirler."""
+    fmt_upper = str(file_format or "").strip().upper().lstrip(".")
+    cat_folded = _fold_tr(category)
+    if cat_folded in ("manga", "marvel", "dc"):
+        return None
+    is_book_candidate = fmt_upper in ("EPUB", "PDF") or cat_folded == "kitap"
+    if not is_book_candidate:
+        return None
+
+    haystack = _fold_tr(f"{relative_folder} {raw_title}")
+    for canonical_title, keywords in BOOK_UNIVERSE_RULES:
+        for kw in keywords:
+            if len(kw) <= 5:
+                if re.search(rf"\b{re.escape(kw)}\b", haystack):
+                    return canonical_title
+            else:
+                if re.search(rf"\b{re.escape(kw)}", haystack):
+                    return canonical_title
+    return None
+
+
+def clean_series_title_and_issue(
+    raw_title: str,
+    relative_folder: str = "",
+    *,
+    file_format: str = "",
+    category: str = "",
+) -> dict[str, Any]:
+    """Dosya adından tüm cilt/sayı/bölüm eklerini temizleyip ortak seri başlığı ve sayı numarası üretir."""
     working = raw_title.replace("_", " ").strip()
     issue_from_paren: float | None = None
     leading_num: float | None = None
     trailing_num: float | None = None
 
     # 1) Parantez içindeki "(01 of 05)" / "(1/5)" sayı bilgisini yakala
-    of_match = re.search(r"\(\s*#?(\d+(?:\.\d+)?)\s*(?:of|/)\s*\d+\s*\)", working, flags=re.IGNORECASE)
+    of_match = re.search(
+        r"\(\s*#?(\d+(?:\.\d+)?)\s*(?:of|/)\s*\d+\s*\)", working, flags=re.IGNORECASE
+    )
     if of_match:
         issue_from_paren = _parse_number(of_match.group(1))
         working = (working[: of_match.start()] + " " + working[of_match.end() :]).strip()
 
-    # 2) Parantez ve köşeli parantez içindeki yayın/tarama etiketlerini temizle: (2009), (Digital), [c2c]
-    working = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", working).strip()
+    # 2) Tüm parantez, köşeli parantez ve süslü parantez etiketlerini temizle: (2009), (Türkçe), [Digital], {scan}
+    working = re.sub(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]", " ", working).strip()
 
-    # 3) Baştaki sıralama öneklerini yakala ve temizle: "001 - ", "01. ", "#01 - "
-    lead_match = re.match(r"^\s*#?(\d+(?:\.\d+)?)\s*[-–—.:]+\s+(.+)$", working)
-    if lead_match:
-        leading_num = _parse_number(lead_match.group(1))
-        working = lead_match.group(2).strip()
+    # 3) Ondalık sayıları (1.5) bozmadan dosya adı noktalarını boşluğa çevir: "Berserk.Vol.01" -> "Berserk Vol 01"
+    working = re.sub(r"(?<!\d)\.(?!\d)", " ", working)
+    working = re.sub(r"(?<=\D)\.(?=\d)", " ", working)
+    working = re.sub(r"(?<=\d)\.(?=\D)", " ", working)
+    working = re.sub(r"\s+", " ", working).strip()
 
-    # 4) Sondaki açık sayı etiketlerini yakala: "#02", "Sayı 3", "Issue 04", "No. 5", "Bölüm 6", "Ch. 7"
-    explicit_re = re.compile(
-        r"(?:[\s\-–—]+)(?:#|no\.?|say[ıi]|issue|iss\.?|ch(?:apter)?\.?|b[öo]l[üu]m)\s*#?(\d+(?:\.\d+)?)\s*$",
+    # 3.5) Jenerik cilt/bölüm dosya adı mı? ("Cilt 1", "Cilt 5 Yarım", "Cilt 11-1 bölüm eksik", "Vol 02")
+    is_generic_file, generic_num = _detect_generic_volume_filename(working)
+
+    # 4) Baştaki sıralama öneklerini yakala ve temizle: "7- BERSERK", "001 - ", "01. ", "#01 - "
+    working, lead_prefix_num = _strip_leading_order_prefix(working)
+    if lead_prefix_num is not None:
+        leading_num = lead_prefix_num
+
+    # 5) Cilt / Vol / # / No / Sayı / Issue / Ch / Bölüm / Kitap / Book / Part / Tome eklerini sağdan sola döngüyle temizle
+    marker_kw = (
+        r"(?:cilt|vol(?:ume)?|say[ıi]|issue|iss|ch(?:apter)?|b[öo]l[üu]m|"
+        r"kitap|book|part|k[ıi]s[ıi]m|tome|tpb|episode|ep|no|#|v|c)"
+    )
+    marker_with_sub_re = re.compile(
+        rf"^(?P<head>.+?)(?:[\s\-–—]+){marker_kw}\s*#?\s*(?P<num>\d{{1,4}}(?:\.\d+)?)"
+        rf"(?:\s*[-–—]\s*\d{{1,4}}(?:\.\d+)?)?\s*[-–—:]\s+.+$",
         flags=re.IGNORECASE,
     )
-    exp_match = explicit_re.search(working)
-    if exp_match:
-        trailing_num = _parse_number(exp_match.group(1))
-        working = working[: exp_match.start()].strip()
-    else:
-        # 5) Sondaki yalın sayı eklerini yakala: "Fantastic Four 01", "Dark Reign - 02"
-        # 4 haneli yıl/isim sayılarını (ör. Spider-Man 2099, 1984) yanlışlıkla sayı numarası sayma
-        bare_re = re.compile(r"(?:[\s\-–—]+)(\d{1,3}(?:\.\d+)?)\s*$")
-        bare_match = bare_re.search(working)
-        if bare_match:
-            candidate_title = working[: bare_match.start()].strip(" -–—.:")
-            if candidate_title:
-                trailing_num = _parse_number(bare_match.group(1))
-                working = candidate_title
+    marker_end_re = re.compile(
+        rf"(?:[\s\-–—]+){marker_kw}\s*#?\s*(?P<num>\d{{1,4}}(?:\.\d+)?)"
+        rf"(?:\s*[-–—]\s*\d{{1,4}}(?:\.\d+)?)?\s*$",
+        flags=re.IGNORECASE,
+    )
+    range_end_re = re.compile(
+        r"(?:[\s\-–—]+)(?P<num>\d{1,3}(?:\.\d+)?)\s*[-–—]\s*\d{1,3}(?:\.\d+)?\s*$"
+    )
+    bare_end_re = re.compile(r"(?:[\s\-–—]+)(?P<num>\d{1,4}(?:\.\d+)?)\s*$")
+
+    for _ in range(5):
+        changed = False
+
+        m_sub = marker_with_sub_re.match(working)
+        if m_sub:
+            head = m_sub.group("head").strip(" -–—.:")
+            if head:
+                if trailing_num is None:
+                    trailing_num = _parse_number(m_sub.group("num"))
+                working = head
+                changed = True
+                continue
+
+        m_end = marker_end_re.search(working)
+        if m_end:
+            candidate = working[: m_end.start()].strip(" -–—.:")
+            if candidate:
+                if trailing_num is None:
+                    trailing_num = _parse_number(m_end.group("num"))
+                working = candidate
+                changed = True
+                continue
+
+        m_range = range_end_re.search(working)
+        if m_range:
+            candidate = working[: m_range.start()].strip(" -–—.:")
+            if candidate:
+                if trailing_num is None:
+                    trailing_num = _parse_number(m_range.group("num"))
+                working = candidate
+                changed = True
+                continue
+
+        m_bare = bare_end_re.search(working)
+        if m_bare:
+            num_token = m_bare.group("num")
+            raw_int_part = num_token.split(".", 1)[0]
+            if not _is_likely_year(raw_int_part):
+                candidate = working[: m_bare.start()].strip(" -–—.:")
+                if candidate:
+                    if trailing_num is None:
+                        trailing_num = _parse_number(num_token)
+                    working = candidate
+                    changed = True
+                    continue
+
+        if not changed:
+            break
 
     # Kenarlardaki artık tire/noktalama ve fazla boşlukları temizle
     cleaned_title = re.sub(r"\s+", " ", working).strip(" -–—.:")
+    cleaned_title, extra_lead = _strip_leading_order_prefix(cleaned_title)
+    if leading_num is None and extra_lead is not None:
+        leading_num = extra_lead
 
-    # Sadece sayıdan oluşan dosya adıysa (ör. "001.cbr") klasör adını seri adı olarak kullan
-    if not cleaned_title or re.fullmatch(r"\d+(?:\.\d+)?", cleaned_title):
-        only_num = _parse_number(cleaned_title) if cleaned_title else None
-        if relative_folder:
-            cleaned_title = Path(relative_folder).name.strip() or raw_title
-            if trailing_num is None and only_num is not None:
-                trailing_num = only_num
+    # Kitap evren / seri sözlüğü eşleşmesi (ör. Buz ve Ateşin Şarkısı, Orta Dünya, Zaman Çarkı)
+    book_universe = resolve_book_universe_series(
+        raw_title, relative_folder, file_format=file_format, category=category
+    )
+    if book_universe:
+        cleaned_title = book_universe
+        if trailing_num is None and generic_num is not None:
+            trailing_num = generic_num
+    else:
+        # Jenerik cilt/bölüm dosya adı veya temizleme sonrası geriye sadece jenerik kelime kaldıysa üst klasör adını kullan
+        folded_cleaned = _fold_tr(cleaned_title)
+        only_marker_re = re.compile(
+            rf"^(?:{marker_kw}\s*#?\s*)?(\d+(?:\.\d+)?)(?:\s*[-–—]\s*\d+(?:\.\d+)?)?$",
+            flags=re.IGNORECASE,
+        )
+        only_match = only_marker_re.match(cleaned_title) if cleaned_title else None
+        is_generic_after = (
+            is_generic_file
+            or not cleaned_title
+            or bool(only_match)
+            or folded_cleaned in GENERIC_VOLUME_WORDS
+            or bool(re.match(r"^(?:cilt|vol(?:ume)?|bolum|sayi|chapter|ch|part|kisim)\b", folded_cleaned))
+        )
+
+        if is_generic_after:
+            only_num = _parse_number(only_match.group(1)) if only_match else None
+            if trailing_num is None:
+                trailing_num = generic_num if generic_num is not None else only_num
+            folder_title = _extract_series_from_folder(relative_folder)
+            if folder_title:
+                cleaned_title = folder_title
+            else:
+                cleaned_title = _format_series_casing(raw_title.strip())
         else:
-            cleaned_title = raw_title.strip()
+            cleaned_title = _format_series_casing(cleaned_title)
 
     issue_number = (
         trailing_num
@@ -190,6 +640,19 @@ def parse_comic_series(raw_title: str, relative_folder: str = "") -> dict[str, A
         "issue_label": _format_issue_label(issue_number),
         "leading_number": leading_num,
     }
+
+
+def parse_comic_series(
+    raw_title: str,
+    relative_folder: str = "",
+    *,
+    file_format: str = "",
+    category: str = "",
+) -> dict[str, Any]:
+    """Dosya adından temiz seri başlığı, eşleştirme anahtarı ve sayı numarasını çıkarır."""
+    return clean_series_title_and_issue(
+        raw_title, relative_folder, file_format=file_format, category=category
+    )
 
 
 def build_series_groups(comics: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -236,7 +699,10 @@ def build_series_groups(comics: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     resume_comic = c
 
         progress_pct = round((read_pages / total_pages) * 100) if total_pages > 0 and read_pages > 0 else 0
-        display_title = first.get("series_title") or first.get("title") or "Adsız Seri"
+        display_title = _pick_display_title(
+            [str(c.get("series_title") or "") for c in sorted_items],
+            first.get("title") or "Adsız Seri",
+        )
 
         series_list.append(
             {
@@ -497,7 +963,12 @@ class ArchiveService:
         return items, stats
 
     def _serialize_comic(self, meta: ComicMeta) -> dict[str, Any]:
-        parsed = parse_comic_series(meta.title, meta.relative_folder)
+        parsed = parse_comic_series(
+            meta.title,
+            meta.relative_folder,
+            file_format=meta.format,
+            category="Kitap" if str(meta.format or "").upper() == "EPUB" else "",
+        )
         return {
             "id": meta.id,
             "title": meta.title,

@@ -8,3 +8,5 @@ env/
 # Ortam değişkenleri ve yerel uygulama verileri
 .env
 data/
+build/
+dist/
