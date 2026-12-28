@@ -152,6 +152,13 @@
           </div>
         </div>
         <div class="series-header-actions">
+          <button id="seriesCategoryBtn" class="btn btn-secondary" type="button" data-i18n-title="assignCategoryBtn" title="Kategoriye Ekle / Taşı">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+              <line x1="7" y1="7" x2="7.01" y2="7" />
+            </svg>
+            <span data-i18n="assignCategoryBtn">Kategoriye Ekle / Taşı</span>
+          </button>
           <button id="seriesPrereqBtn" class="btn btn-secondary" type="button" data-i18n-title="prereqTitle" title="Öncesinde ne okunmalı?">
             <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
@@ -404,6 +411,7 @@
         </div>
 
         <div id="archiveError" class="ai-error archive-error hidden"></div>
+        <div id="archiveSourceErrors" class="archive-source-errors hidden" role="alert"></div>
 
         <div id="archiveEmpty" class="state-box empty-state hidden">
           <h2 data-i18n="archiveEmptyTitle">Eşleşen Öğe Bulunamadı</h2>
@@ -1006,6 +1014,48 @@
     </div>
   </div>
 
+  <!-- UZAK ARŞİV KAYNAKLARI MODALI -->
+  <div id="remoteSourcesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="remoteSourcesModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="remoteSourcesModalTitle" data-i18n="remoteSourcesModalTitle">Uzak Arşiv Kaynakları</h3>
+        <button class="icon-btn modal-close" data-close-modal="remoteSourcesModal" type="button" aria-label="Kapat">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body remote-sources-body">
+        <form id="addRemoteSourceForm" class="remote-source-form">
+          <input
+            id="remoteSourceNameInput"
+            type="text"
+            maxlength="64"
+            data-i18n-placeholder="sourceNamePlaceholder"
+            placeholder="Kaynak adı (örn. Marvel MEGA, Kitap Kataloğu)"
+            autocomplete="off"
+          />
+          <input
+            id="remoteSourceUrlInput"
+            type="text"
+            data-i18n-placeholder="sourceUrlPlaceholder"
+            placeholder="MEGA linki, JSON URL veya Google Drive dosya paylaşım linki"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="addSourceBtn">Kaynak Ekle</button>
+        </form>
+
+        <p class="field-help" data-i18n="remoteSourcesHint">
+          MEGA klasör/dosya linkleri, JSON katalog URL'leri ve Google Drive tekil dosya paylaşım linkleri desteklenir. Google Drive klasör linkleri doğrudan desteklenmez.
+        </p>
+
+        <div id="remoteSourcesList" class="remote-sources-list"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ÖZEL KATEGORİLER & LİSTELER MODALI -->
   <div id="customListsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="customListsModalTitle">
     <div class="modal-card custom-lists-modal">
@@ -1186,6 +1236,18 @@
       <div id="downloadManagerList" class="dm-list"></div>
     </div>
   </aside>
+
+  <!-- KATEGORİYE EKLE / TAŞI AÇILIR MENÜSÜ -->
+  <div id="itemCategoryMenu" class="item-category-menu hidden" role="menu" aria-label="Kategoriye Ekle veya Taşı">
+    <div id="itemCategoryMenuHeader" class="icm-header"></div>
+    <div class="icm-section-title" data-i18n="defaultCategoriesHeading">Ana Kategori</div>
+    <div id="itemCategoryDefaultList" class="icm-list"></div>
+    <div class="icm-divider"></div>
+    <div class="icm-section-title" data-i18n="customCategoriesHeading">Özel Kategoriler</div>
+    <div id="itemCategoryCustomList" class="icm-list"></div>
+    <div class="icm-divider"></div>
+    <button id="itemCategoryManageBtn" class="icm-footer-btn" type="button" data-i18n="newCustomCategoryBtn">+ Yeni Özel Kategori</button>
+  </div>
 
   <!-- BİLDİRİM TOAST -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>

@@ -83,12 +83,21 @@ class RemoteBatchDownloadRequest(BaseModel):
     item_ids: list[str] = Field(default_factory=list)
 
 
+class RemoteSourceCreateRequest(BaseModel):
+    name: str = ""
+    url: str
+
+
 class CustomListCreateRequest(BaseModel):
     name: str
 
 
 class CustomListItemsRequest(BaseModel):
     item_keys: list[str] = Field(default_factory=list)
+
+
+class CustomListToggleRequest(BaseModel):
+    item_key: str
 
 
 class BookmarkToggleRequest(BaseModel):
@@ -1126,6 +1135,28 @@ def ai_translate(payload: TranslateRequest) -> dict[str, Any]:
 # --- Uzak Arşiv & İndirme Uç Noktaları ---
 
 
+@app.get("/api/remote/sources")
+def get_remote_sources() -> dict[str, Any]:
+    return {"ok": True, "sources": config_service.get_remote_sources()}
+
+
+@app.post("/api/remote/sources")
+def add_remote_source(payload: RemoteSourceCreateRequest) -> dict[str, Any]:
+    try:
+        created = config_service.add_remote_source(payload.name, payload.url)
+        download_service.clear_catalog_cache()
+        return {"ok": True, "source": created, "sources": config_service.get_remote_sources()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/remote/sources/{source_id}")
+def delete_remote_source(source_id: str) -> dict[str, Any]:
+    updated = config_service.delete_remote_source(source_id)
+    download_service.clear_catalog_cache()
+    return {"ok": True, "sources": updated}
+
+
 @app.get("/api/remote/catalog")
 def get_remote_catalog(refresh: bool = Query(default=False)) -> dict[str, Any]:
     try:
@@ -1230,6 +1261,17 @@ def update_custom_list_items(list_id: str, payload: CustomListItemsRequest) -> d
         return {"ok": True, "list": updated_list, "lists": config_service.get_custom_lists()}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/lists/{list_id}/toggle")
+def toggle_custom_list_item(list_id: str, payload: CustomListToggleRequest) -> dict[str, Any]:
+    try:
+        result = config_service.toggle_item_in_custom_list(list_id, payload.item_key)
+        return {"ok": True, **result}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # --- Yer İmleri (Sayfa Kaydetme) Uç Noktaları ---

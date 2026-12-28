@@ -204,6 +204,8 @@
 
     // Arşiv / İndirme durumu
     archiveItems: [],
+    archiveSourceErrors: [],
+    remoteSources: [],
     archiveLoaded: false,
     archiveSourceLabel: "",
     archiveCategory: "all",
@@ -265,10 +267,16 @@
     customListEditorTitle: document.getElementById("customListEditorTitle"),
     customListItemSearch: document.getElementById("customListItemSearch"),
     customListItemsGrid: document.getElementById("customListItemsGrid"),
+    itemCategoryMenu: document.getElementById("itemCategoryMenu"),
+    itemCategoryMenuHeader: document.getElementById("itemCategoryMenuHeader"),
+    itemCategoryDefaultList: document.getElementById("itemCategoryDefaultList"),
+    itemCategoryCustomList: document.getElementById("itemCategoryCustomList"),
+    itemCategoryManageBtn: document.getElementById("itemCategoryManageBtn"),
     seriesHeader: document.getElementById("seriesHeader"),
     backFromSeriesBtn: document.getElementById("backFromSeriesBtn"),
     seriesHeaderTitle: document.getElementById("seriesHeaderTitle"),
     seriesHeaderSubtitle: document.getElementById("seriesHeaderSubtitle"),
+    seriesCategoryBtn: document.getElementById("seriesCategoryBtn"),
     seriesPrereqBtn: document.getElementById("seriesPrereqBtn"),
     seriesContinueBtn: document.getElementById("seriesContinueBtn"),
     seriesContinueLabel: document.getElementById("seriesContinueLabel"),
@@ -341,7 +349,13 @@
     archiveSelectFolderBtn: document.getElementById("archiveSelectFolderBtn"),
     archiveLoading: document.getElementById("archiveLoading"),
     archiveError: document.getElementById("archiveError"),
+    archiveSourceErrors: document.getElementById("archiveSourceErrors"),
     archiveEmpty: document.getElementById("archiveEmpty"),
+    remoteSourcesModal: document.getElementById("remoteSourcesModal"),
+    addRemoteSourceForm: document.getElementById("addRemoteSourceForm"),
+    remoteSourceNameInput: document.getElementById("remoteSourceNameInput"),
+    remoteSourceUrlInput: document.getElementById("remoteSourceUrlInput"),
+    remoteSourcesList: document.getElementById("remoteSourcesList"),
     archiveEmptyDesc: document.getElementById("archiveEmptyDesc"),
     archiveList: document.getElementById("archiveList"),
     archiveViewToggle: document.getElementById("archiveViewToggle"),
@@ -631,7 +645,8 @@
       !el.folderModal.classList.contains("hidden") ||
       !el.prereqModal.classList.contains("hidden") ||
       !el.guideModal.classList.contains("hidden") ||
-      !el.customListsModal.classList.contains("hidden")
+      !el.customListsModal.classList.contains("hidden") ||
+      !el.remoteSourcesModal.classList.contains("hidden")
     );
   }
 
@@ -859,6 +874,10 @@
     if (!el.customListsModal.classList.contains("hidden")) {
       renderCustomListsModal();
     }
+    if (!el.remoteSourcesModal.classList.contains("hidden")) {
+      renderRemoteSourcesModal();
+    }
+    renderArchiveSourceErrors();
     renderDownloadManager();
     if (state.readerOpen) {
       syncAutoScrollUi();
@@ -1088,18 +1107,154 @@
     el.showcaseCategoryBadge.setAttribute("aria-expanded", "false");
   }
 
-  function toggleCategoryPopover() {
-    const isOpen = !el.categoryPopover.classList.contains("hidden");
-    if (isOpen) {
-      closeCategoryPopover();
+  const DEFAULT_CATEGORIES = ["Marvel", "DC", "Manga", "Bağımsız", "Kitap"];
+  let activeCategoryMenuTarget = null;
+
+  function closeItemCategoryMenu() {
+    el.itemCategoryMenu.classList.add("hidden");
+    activeCategoryMenuTarget = null;
+    el.showcaseCategoryBadge.setAttribute("aria-expanded", "false");
+  }
+
+  function renderItemCategoryMenu() {
+    const target = activeCategoryMenuTarget;
+    if (!target) return;
+
+    el.itemCategoryMenuHeader.textContent = target.title || "";
+    el.itemCategoryDefaultList.innerHTML = "";
+    const defFrag = document.createDocumentFragment();
+    for (const cat of DEFAULT_CATEGORIES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `icm-option${target.category === cat ? " active" : ""}`;
+      btn.setAttribute("role", "menuitemradio");
+      btn.innerHTML = `<span>${escapeHtml(trCat(cat))}</span><span class="icm-check">${target.category === cat ? "✓" : ""}</span>`;
+      btn.addEventListener("click", async () => {
+        await saveManualCategoryForTarget(target, cat);
+        closeItemCategoryMenu();
+      });
+      defFrag.appendChild(btn);
+    }
+    el.itemCategoryDefaultList.appendChild(defFrag);
+
+    el.itemCategoryCustomList.innerHTML = "";
+    if (!state.customLists || state.customLists.length === 0) {
+      el.itemCategoryCustomList.innerHTML = `<div class="icm-empty">${escapeHtml(t("noCustomCategoriesShort"))}</div>`;
       return;
     }
+
+    const custFrag = document.createDocumentFragment();
+    for (const list of state.customLists) {
+      const isMember = Array.isArray(list.item_keys) && list.item_keys.includes(target.seriesKey);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `icm-option${isMember ? " active" : ""}`;
+      btn.setAttribute("role", "menuitemcheckbox");
+      btn.innerHTML = `<span>${escapeHtml(list.name)}</span><span class="icm-check">${isMember ? "✓" : ""}</span>`;
+      btn.addEventListener("click", async () => {
+        await toggleCustomListForTarget(target, list.id);
+      });
+      custFrag.appendChild(btn);
+    }
+    el.itemCategoryCustomList.appendChild(custFrag);
+  }
+
+  function openItemCategoryMenu(target, { x = null, y = null, anchorEl = null } = {}) {
+    if (!target || !target.seriesKey) return;
+    closeCategoryPopover();
+    activeCategoryMenuTarget = target;
+    renderItemCategoryMenu();
+
+    el.itemCategoryMenu.classList.remove("hidden");
+    const menuRect = el.itemCategoryMenu.getBoundingClientRect();
+    const pad = 10;
+    let left = x !== null ? x : pad;
+    let top = y !== null ? y : pad;
+
+    if (anchorEl) {
+      const r = anchorEl.getBoundingClientRect();
+      left = r.left;
+      top = r.bottom + 6;
+    }
+
+    if (left + menuRect.width > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - menuRect.width - pad);
+    }
+    if (top + menuRect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - menuRect.height - pad);
+    }
+
+    el.itemCategoryMenu.style.left = `${Math.round(left)}px`;
+    el.itemCategoryMenu.style.top = `${Math.round(top)}px`;
+  }
+
+  async function saveManualCategoryForTarget(target, newCategory) {
+    if (!target || !newCategory) return;
+    try {
+      const data = await apiFetch("/api/category", {
+        method: "POST",
+        body: JSON.stringify({
+          key: target.seriesKey || "",
+          title: target.themeTitle || target.title,
+          category: newCategory,
+        }),
+      });
+      if (data && data.key && data.category) {
+        target.category = data.category;
+        applyCategoryMapToState({ [data.key]: data.category });
+        showToast(t("toastCategorySaved", { cat: trCat(data.category) }), "success");
+        renderLibrary();
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function toggleCustomListForTarget(target, listId) {
+    if (!target || !target.seriesKey || !listId) return;
+    try {
+      const data = await apiFetch(`/api/lists/${encodeURIComponent(listId)}/toggle`, {
+        method: "POST",
+        body: JSON.stringify({ item_key: target.seriesKey }),
+      });
+      state.customLists = Array.isArray(data.lists) ? data.lists : state.customLists;
+      renderCustomCategoryPills();
+      renderItemCategoryMenu();
+      const listName = (data.list && data.list.name) || "";
+      showToast(
+        data.added
+          ? t("toastAddedToCustom", { title: target.title, list: listName })
+          : t("toastRemovedFromCustom", { title: target.title, list: listName }),
+        data.added ? "success" : "info"
+      );
+      if (state.categoryFilter === `list:${listId}`) {
+        renderLibrary();
+      }
+    } catch (err) {
+      showToast(err.message || "Liste güncellenemedi.", "error");
+    }
+  }
+
+  function toggleCategoryPopover() {
     const active = state.showcaseItems[state.showcaseIndex];
-    const currentCat = (active && active.category) || "";
-    el.categoryOptionButtons.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.setCategory === currentCat);
-    });
-    el.categoryPopover.classList.remove("hidden");
+    if (!active) return;
+    if (
+      !el.itemCategoryMenu.classList.contains("hidden") &&
+      activeCategoryMenuTarget &&
+      activeCategoryMenuTarget.seriesKey === active.seriesKey
+    ) {
+      closeItemCategoryMenu();
+      return;
+    }
+    openItemCategoryMenu(
+      {
+        seriesKey: active.seriesKey || "",
+        title: active.title,
+        themeTitle: active.themeTitle || active.title,
+        category: active.category || "",
+      },
+      { anchorEl: el.showcaseCategoryBadge }
+    );
     el.showcaseCategoryBadge.setAttribute("aria-expanded", "true");
   }
 
@@ -1107,24 +1262,15 @@
     const active = state.showcaseItems[state.showcaseIndex];
     closeCategoryPopover();
     if (!active || !newCategory) return;
-
-    try {
-      const data = await apiFetch("/api/category", {
-        method: "POST",
-        body: JSON.stringify({
-          key: active.seriesKey || "",
-          title: active.themeTitle || active.title,
-          category: newCategory,
-        }),
-      });
-      if (data && data.key && data.category) {
-        applyCategoryMapToState({ [data.key]: data.category });
-        showToast(`Kategori "${data.category}" olarak kaydedildi.`, "success");
-        renderLibrary();
-      }
-    } catch (err) {
-      showToast(err.message, "error");
-    }
+    await saveManualCategoryForTarget(
+      {
+        seriesKey: active.seriesKey || "",
+        title: active.title,
+        themeTitle: active.themeTitle || active.title,
+        category: active.category || "",
+      },
+      newCategory
+    );
   }
 
   function matchesFormatFilter(fmt) {
@@ -1900,11 +2046,34 @@
     sub.textContent = parts.join(" · ") || comic.filename;
     info.appendChild(sub);
 
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "card-menu-btn";
+    menuBtn.title = t("assignCategoryBtn");
+    menuBtn.setAttribute("aria-label", t("assignCategoryBtn"));
+    menuBtn.innerHTML =
+      '<svg class="icon-xs" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+    const menuTarget = {
+      seriesKey: comic.series_key || comic.id,
+      title: comic.series_title || comic.title,
+      themeTitle: comic.series_title || comic.title,
+      category: comic.category || "",
+    };
+    menuBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openItemCategoryMenu(menuTarget, { anchorEl: menuBtn });
+    });
+    coverWrap.appendChild(menuBtn);
+
     card.appendChild(coverWrap);
     card.appendChild(info);
 
     const openHandler = () => openComicReader(comic.id);
     card.addEventListener("click", openHandler);
+    card.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      openItemCategoryMenu(menuTarget, { x: ev.clientX, y: ev.clientY });
+    });
     card.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
@@ -1989,11 +2158,34 @@
     sub.textContent = parts.join(" · ");
     info.appendChild(sub);
 
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "card-menu-btn";
+    menuBtn.title = t("assignCategoryBtn");
+    menuBtn.setAttribute("aria-label", t("assignCategoryBtn"));
+    menuBtn.innerHTML =
+      '<svg class="icon-xs" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+    const seriesMenuTarget = {
+      seriesKey: seriesItem.series_key || seriesItem.id,
+      title: seriesItem.title,
+      themeTitle: seriesItem.series_title || seriesItem.title,
+      category: seriesItem.category || "",
+    };
+    menuBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openItemCategoryMenu(seriesMenuTarget, { anchorEl: menuBtn });
+    });
+    coverWrap.appendChild(menuBtn);
+
     card.appendChild(coverWrap);
     card.appendChild(info);
 
     const openHandler = () => openSeriesView(seriesItem.id);
     card.addEventListener("click", openHandler);
+    card.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      openItemCategoryMenu(seriesMenuTarget, { x: ev.clientX, y: ev.clientY });
+    });
     card.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
@@ -2867,8 +3059,115 @@
     }
   }
 
+  function renderArchiveSourceErrors() {
+    const errors = state.archiveSourceErrors || [];
+    el.archiveSourceErrors.innerHTML = "";
+    if (errors.length === 0) {
+      el.archiveSourceErrors.classList.add("hidden");
+      return;
+    }
+
+    const heading = document.createElement("div");
+    heading.className = "archive-source-errors-title";
+    heading.textContent = t("sourceErrorHeading");
+    el.archiveSourceErrors.appendChild(heading);
+
+    for (const err of errors) {
+      const row = document.createElement("div");
+      row.className = "archive-source-error-row";
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "archive-source-error-name";
+      nameSpan.textContent = `${err.name || "Kaynak"}:`;
+      const msgSpan = document.createElement("span");
+      msgSpan.textContent =
+        err.error_code === "DRIVE_FOLDER_UNSUPPORTED"
+          ? t("driveFolderWarning")
+          : err.error || "Yüklenemedi.";
+      row.appendChild(nameSpan);
+      row.appendChild(msgSpan);
+      el.archiveSourceErrors.appendChild(row);
+    }
+
+    el.archiveSourceErrors.classList.remove("hidden");
+  }
+
+  async function loadRemoteSources() {
+    try {
+      const data = await apiFetch("/api/remote/sources");
+      state.remoteSources = Array.isArray(data.sources) ? data.sources : [];
+    } catch {
+      state.remoteSources = Array.isArray(state.settings.remote_sources)
+        ? state.settings.remote_sources
+        : [];
+    }
+  }
+
+  function renderRemoteSourcesModal() {
+    el.remoteSourcesList.innerHTML = "";
+    if (!state.remoteSources || state.remoteSources.length === 0) {
+      el.remoteSourcesList.innerHTML = `<div class="custom-list-empty">${escapeHtml(t("noRemoteSources"))}</div>`;
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const src of state.remoteSources) {
+      const row = document.createElement("div");
+      row.className = "remote-source-item";
+
+      const meta = document.createElement("div");
+      meta.className = "remote-source-meta";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "remote-source-name";
+      nameEl.textContent = src.name || "Uzak Kaynak";
+
+      const urlEl = document.createElement("span");
+      urlEl.className = "remote-source-url";
+      urlEl.title = src.url || "";
+      urlEl.textContent = src.url || "";
+
+      meta.appendChild(nameEl);
+      meta.appendChild(urlEl);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "icon-btn";
+      delBtn.title = t("close");
+      delBtn.innerHTML =
+        '<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      delBtn.addEventListener("click", async () => {
+        try {
+          const data = await apiFetch(`/api/remote/sources/${encodeURIComponent(src.id)}`, {
+            method: "DELETE",
+          });
+          state.remoteSources = Array.isArray(data.sources) ? data.sources : [];
+          renderRemoteSourcesModal();
+          showToast(t("toastSourceDeleted"), "info");
+          state.archiveLoaded = false;
+          if (state.viewMode === "archive") {
+            loadArchiveCatalog(true);
+          }
+        } catch (err) {
+          showToast(err.message || "Kaynak silinemedi.", "error");
+        }
+      });
+
+      row.appendChild(meta);
+      row.appendChild(delBtn);
+      frag.appendChild(row);
+    }
+    el.remoteSourcesList.appendChild(frag);
+  }
+
+  async function openRemoteSourcesModal() {
+    await loadRemoteSources();
+    renderRemoteSourcesModal();
+    openModal(el.remoteSourcesModal);
+  }
+
   async function loadArchiveCatalog(refresh = false) {
     el.archiveError.classList.add("hidden");
+    el.archiveSourceErrors.classList.add("hidden");
     el.archiveEmpty.classList.add("hidden");
     el.archiveList.innerHTML = "";
     el.archiveLoading.classList.remove("hidden");
@@ -2876,6 +3175,7 @@
     try {
       const data = await apiFetch(`/api/remote/catalog?refresh=${refresh ? "true" : "false"}`);
       state.archiveItems = Array.isArray(data.items) ? data.items : [];
+      state.archiveSourceErrors = Array.isArray(data.source_errors) ? data.source_errors : [];
       state.archiveSourceLabel = data.source_label || "Yerel Katalog";
       state.archiveLoaded = true;
 
@@ -2885,10 +3185,12 @@
         }
       }
 
+      renderArchiveSourceErrors();
       renderArchiveList();
       await fetchDownloadQueueOnce();
     } catch (err) {
       state.archiveLoaded = false;
+      state.archiveSourceErrors = [];
       el.archiveError.textContent = err.message || "Arşiv listesi alınamadı.";
       el.archiveError.classList.remove("hidden");
       el.archiveSourceMeta.textContent = "";
@@ -5493,7 +5795,30 @@
       renderArchiveList();
     });
     el.refreshArchiveBtn.addEventListener("click", () => loadArchiveCatalog(true));
-    el.archiveSettingsBtn.addEventListener("click", openSettingsModal);
+    el.archiveSettingsBtn.addEventListener("click", openRemoteSourcesModal);
+    el.addRemoteSourceForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const name = el.remoteSourceNameInput.value.trim();
+      const url = el.remoteSourceUrlInput.value.trim();
+      if (!url) return;
+      try {
+        const data = await apiFetch("/api/remote/sources", {
+          method: "POST",
+          body: JSON.stringify({ name, url }),
+        });
+        state.remoteSources = Array.isArray(data.sources) ? data.sources : [];
+        el.remoteSourceNameInput.value = "";
+        el.remoteSourceUrlInput.value = "";
+        renderRemoteSourcesModal();
+        showToast(t("toastSourceAdded", { name: (data.source && data.source.name) || name || "Kaynak" }), "success");
+        state.archiveLoaded = false;
+        if (state.viewMode === "archive") {
+          loadArchiveCatalog(true);
+        }
+      } catch (err) {
+        showToast(err.message || "Kaynak eklenemedi.", "error");
+      }
+    });
     el.archiveSelectFolderBtn.addEventListener("click", openFolderModal);
     el.archiveGroupModeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -5550,6 +5875,50 @@
       const active = state.showcaseItems[state.showcaseIndex];
       if (active) openPrerequisitesModal(active, false);
     });
+    el.seriesCategoryBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const activeSeries = getActiveSeries();
+      if (!activeSeries) return;
+      openItemCategoryMenu(
+        {
+          seriesKey: activeSeries.series_key || activeSeries.id,
+          title: activeSeries.title,
+          themeTitle: activeSeries.series_title || activeSeries.title,
+          category: activeSeries.category || "",
+        },
+        { anchorEl: el.seriesCategoryBtn }
+      );
+    });
+    el.itemCategoryManageBtn.addEventListener("click", () => {
+      closeItemCategoryMenu();
+      openCustomListsModal();
+    });
+    el.showcaseStage.addEventListener("contextmenu", (ev) => {
+      const active = state.showcaseItems[state.showcaseIndex];
+      if (!active) return;
+      ev.preventDefault();
+      openItemCategoryMenu(
+        {
+          seriesKey: active.seriesKey || "",
+          title: active.title,
+          themeTitle: active.themeTitle || active.title,
+          category: active.category || "",
+        },
+        { x: ev.clientX, y: ev.clientY }
+      );
+    });
+    document.addEventListener("mousedown", (ev) => {
+      if (
+        !el.itemCategoryMenu.classList.contains("hidden") &&
+        !el.itemCategoryMenu.contains(ev.target) &&
+        !ev.target.closest(".card-menu-btn") &&
+        !ev.target.closest("#showcaseCategoryBadge") &&
+        !ev.target.closest("#seriesCategoryBtn")
+      ) {
+        closeItemCategoryMenu();
+      }
+    });
+
     el.seriesPrereqBtn.addEventListener("click", () => {
       const activeSeries = getActiveSeries();
       if (activeSeries) {
@@ -6221,7 +6590,7 @@
       });
     });
 
-    [el.folderModal, el.settingsModal, el.prereqModal, el.customListsModal].forEach((modal) => {
+    [el.folderModal, el.settingsModal, el.prereqModal, el.customListsModal, el.remoteSourcesModal].forEach((modal) => {
       modal.addEventListener("click", (ev) => {
         if (ev.target === modal) closeModal(modal);
       });
@@ -6267,8 +6636,16 @@
           hideSelectionTranslateBtn();
           return;
         }
+        if (!el.itemCategoryMenu.classList.contains("hidden")) {
+          closeItemCategoryMenu();
+          return;
+        }
         if (!el.categoryPopover.classList.contains("hidden")) {
           closeCategoryPopover();
+          return;
+        }
+        if (!el.remoteSourcesModal.classList.contains("hidden")) {
+          closeModal(el.remoteSourcesModal);
           return;
         }
         if (!el.customListsModal.classList.contains("hidden")) {

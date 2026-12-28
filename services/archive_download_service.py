@@ -179,6 +179,67 @@ class _DownloadCancelled(Exception):
     """Kullanıcı tarafından durdurulan/iptal edilen indirme sinyali."""
 
 
+class _DriveFolderUnsupportedError(ValueError):
+    """Google Drive klasör linki girildiğinde anlaşılır uyarı döndürür."""
+
+    code = "DRIVE_FOLDER_UNSUPPORTED"
+
+
+DRIVE_FOLDER_UNSUPPORTED_MESSAGE = (
+    "Bu bir Google Drive klasör linki. Google Drive klasörleri doğrudan desteklenmiyor; "
+    "tekil Google Drive dosya paylaşım linki, JSON katalog URL'si veya MEGA klasör linki kullanın."
+)
+
+
+def _is_google_drive_folder_url(url: str) -> bool:
+    u = str(url or "").strip()
+    return bool(
+        re.search(
+            r"drive\.google\.com/(?:drive/(?:u/\d+/)?folders/|folderview\b)",
+            u,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _convert_google_drive_file_url(url: str) -> tuple[str, str | None]:
+    """Google Drive dosya paylaşım linkini doğrudan indirme URL'sine çevirir."""
+    raw = str(url or "").strip()
+    if _is_google_drive_folder_url(raw):
+        raise _DriveFolderUnsupportedError(DRIVE_FOLDER_UNSUPPORTED_MESSAGE)
+
+    # https://drive.google.com/file/d/<FILE_ID>/view?...
+    m_file = re.search(
+        r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_file:
+        fid = m_file.group(1)
+        return f"https://drive.google.com/uc?export=download&id={fid}", fid
+
+    # https://drive.google.com/open?id=<FILE_ID>
+    m_open = re.search(
+        r"drive\.google\.com/open\?[^#]*\bid=([a-zA-Z0-9_-]+)",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_open:
+        fid = m_open.group(1)
+        return f"https://drive.google.com/uc?export=download&id={fid}", fid
+
+    # Zaten uc?export=download&id=... formatındaysa
+    m_uc = re.search(
+        r"drive\.google\.com/uc\?[^#]*\bid=([a-zA-Z0-9_-]+)",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_uc:
+        return raw, m_uc.group(1)
+
+    return raw, None
+
+
 def _ensure_download_deps() -> None:
     if requests is None or AES is None or Counter is None:
         raise RuntimeError(MISSING_DEPS_MESSAGE)
@@ -867,9 +928,11 @@ def _download_http_file(
     if cancel_event and cancel_event.is_set():
         raise _DownloadCancelled()
 
+    effective_url, _ = _convert_google_drive_file_url(url)
+
     try:
         resp = requests.get(
-            url,
+            effective_url,
             stream=True,
             allow_redirects=True,
             timeout=(15, 60),
@@ -927,6 +990,7 @@ class ArchiveDownloadService:
         self._catalog_cache_time: float = 0.0
         self._catalog_cache_source_label: str = ""
         self._catalog_cache_items: list[dict[str, Any]] = []
+        self._catalog_cache_errors: list[dict[str, str]] = []
         self._catalog_cache_version: int = 0
 
         # Kuyruk tabanlı İndirme Yöneticisi durumu
@@ -941,6 +1005,7 @@ class ArchiveDownloadService:
             self._catalog_cache_url = ""
             self._catalog_cache_time = 0.0
             self._catalog_cache_items = []
+            self._catalog_cache_errors = []
             self._catalog_cache_source_label = ""
             self._catalog_cache_version = 0
 
@@ -997,9 +1062,130 @@ class ArchiveDownloadService:
         normalized.sort(key=lambda x: (natural_sort_key(x["series_title"]), _issue_sort_key(x)))
         return normalized
 
-    def _load_catalog_raw(self, refresh: bool = False) -> tuple[list[dict[str, Any]], str]:
-        configured_url = self.config_service.get_remote_archive_url().strip()
-        cache_key = configured_url or str(REMOTE_CATALOG_FILE)
+    def _load_single_source(self, source_url: str, source_name: str = "") -> tuple[list[dict[str, Any]], str]:
+        configured_url = str(source_url or "").strip()
+        if not configured_url:
+            return [], source_name or "Uzak Kaynak"
+
+        if _is_google_drive_folder_url(configured_url):
+            raise _DriveFolderUnsupportedError(DRIVE_FOLDER_UNSUPPORTED_MESSAGE)
+
+        if _is_mega_url(configured_url):
+            parsed = _parse_mega_url(configured_url)
+            kind = parsed["kind"]
+            if kind == "folder":
+                items = _list_mega_folder_catalog(parsed["folder_id"], parsed["key_b64"])
+                return items, source_name or "MEGA Klasör"
+            if kind == "file":
+                items = [_inspect_mega_single_file(parsed["file_id"], parsed["key_b64"])]
+                return items, source_name or "MEGA Dosya"
+            if kind == "folder_file_ref":
+                node_id, file_key = _resolve_folder_file_ref(
+                    parsed["folder_id"], parsed["key_b64"], parsed["node_id"]
+                )
+                aes_key, _ = _mega_key_to_aes_and_nonce(file_key)
+                info = _mega_api_request(
+                    [{"a": "g", "n": node_id}], folder_id=parsed["folder_id"]
+                )
+                attr = (
+                    _mega_decrypt_attr(str(info.get("at") or ""), aes_key)
+                    if isinstance(info, dict)
+                    else {}
+                )
+                filename = str(attr.get("n") or f"{node_id}.cbz").strip()
+                fmt = _normalize_format("", filename=filename)
+                safe_name = _sanitize_filename(filename, default_ext=f".{fmt.lower()}")
+                title = Path(safe_name).stem
+                size_bytes = int(info.get("s") or 0) if isinstance(info, dict) else 0
+                item: dict[str, Any] = {
+                    "id": f"mega-{parsed['folder_id'][:8]}-{node_id}",
+                    "title": title,
+                    "category": _detect_category(title, safe_name, fmt, ""),
+                    "format": fmt,
+                    "size": _format_size(size_bytes),
+                    "size_bytes": size_bytes,
+                    "filename": safe_name,
+                    "remote_folder": "",
+                    "download_url": f"mega-node://{parsed['folder_id']}/{node_id}#{_mega_b64_encode(file_key)}",
+                    "is_template": False,
+                }
+                return [_enrich_series_metadata(item)], source_name or "MEGA Dosya"
+            raise ValueError("Desteklenmeyen MEGA bağlantısı.")
+
+        if configured_url.lower().startswith(("http://", "https://")):
+            _ensure_download_deps()
+            effective_url, drive_file_id = _convert_google_drive_file_url(configured_url)
+            try:
+                resp = requests.get(
+                    effective_url,
+                    timeout=18,
+                    allow_redirects=True,
+                    stream=bool(drive_file_id),
+                    headers={"User-Agent": "CizgiKutuphane/1.0"},
+                )
+            except requests.RequestException as exc:
+                raise RuntimeError("Uzak kaynağa bağlanılamadı.") from exc
+
+            with resp:
+                if resp.status_code >= 400:
+                    raise RuntimeError("Uzak katalog listesi alınamadı. Lütfen adresi kontrol edin.")
+
+                content_type = str(resp.headers.get("Content-Type") or "").lower()
+                cd_name = _extract_filename_from_cd(resp.headers.get("Content-Disposition", ""))
+
+                # Google Drive doğrudan bir .cbr/.cbz/.pdf/.epub dosyasına işaret ediyorsa tekil kayıt olarak ekle
+                if drive_file_id and cd_name and Path(cd_name).suffix.lower() in SUPPORTED_EXTENSIONS:
+                    ext = Path(cd_name).suffix.lower()
+                    fmt = ext.lstrip(".").upper()
+                    safe_name = _sanitize_filename(cd_name, fallback_stem=drive_file_id, default_ext=ext)
+                    title = Path(safe_name).stem
+                    content_len = resp.headers.get("Content-Length")
+                    size_bytes = int(content_len) if (content_len and content_len.isdigit()) else 0
+                    single_item: dict[str, Any] = {
+                        "id": f"gdrive-{drive_file_id}",
+                        "title": title,
+                        "category": _detect_category(title, safe_name, fmt, ""),
+                        "format": fmt,
+                        "size": _format_size(size_bytes),
+                        "size_bytes": size_bytes,
+                        "filename": safe_name,
+                        "remote_folder": "",
+                        "download_url": effective_url,
+                        "is_template": False,
+                    }
+                    return [_enrich_series_metadata(single_item)], source_name or "Google Drive"
+
+                if drive_file_id and "text/html" in content_type:
+                    raise RuntimeError(
+                        "Bu Google Drive dosyasına erişilemedi veya dosya herkese açık paylaşım değil."
+                    )
+
+                try:
+                    raw_data = resp.json()
+                except ValueError as exc:
+                    raise RuntimeError("Uzak katalog geçerli bir JSON listesi değil.") from exc
+
+            return self._normalize_catalog_entries(raw_data), source_name or "Uzak Katalog"
+
+        local_path = Path(configured_url)
+        if not local_path.exists() or not local_path.is_file():
+            raise FileNotFoundError("Belirtilen katalog dosyası bulunamadı.")
+        try:
+            with local_path.open("r", encoding="utf-8") as fh:
+                raw_data = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Belirtilen katalog JSON dosyası okunamadı.") from exc
+        return self._normalize_catalog_entries(raw_data), source_name or local_path.name
+
+    def _load_catalog_raw(
+        self, refresh: bool = False
+    ) -> tuple[list[dict[str, Any]], str, list[dict[str, str]]]:
+        sources = self.config_service.get_remote_sources()
+        cache_key = (
+            json.dumps(sources, ensure_ascii=False, sort_keys=True)
+            if sources
+            else str(REMOTE_CATALOG_FILE)
+        )
         now = time.time()
 
         with self._lock:
@@ -1011,98 +1197,86 @@ class ArchiveDownloadService:
                 and (now - self._catalog_cache_time) < CATALOG_CACHE_TTL_SECONDS
                 and self._catalog_cache_source_label
             ):
-                return [dict(item) for item in self._catalog_cache_items], self._catalog_cache_source_label
+                return (
+                    [dict(item) for item in self._catalog_cache_items],
+                    self._catalog_cache_source_label,
+                    [dict(err) for err in self._catalog_cache_errors],
+                )
 
-        if configured_url:
-            if _is_mega_url(configured_url):
-                parsed = _parse_mega_url(configured_url)
-                kind = parsed["kind"]
-                if kind == "folder":
-                    items = _list_mega_folder_catalog(parsed["folder_id"], parsed["key_b64"])
-                    source_label = "MEGA Klasör"
-                elif kind == "file":
-                    items = [_inspect_mega_single_file(parsed["file_id"], parsed["key_b64"])]
-                    source_label = "MEGA Dosya"
-                elif kind == "folder_file_ref":
-                    node_id, file_key = _resolve_folder_file_ref(
-                        parsed["folder_id"], parsed["key_b64"], parsed["node_id"]
-                    )
-                    aes_key, _ = _mega_key_to_aes_and_nonce(file_key)
-                    info = _mega_api_request(
-                        [{"a": "g", "n": node_id}], folder_id=parsed["folder_id"]
-                    )
-                    attr = (
-                        _mega_decrypt_attr(str(info.get("at") or ""), aes_key)
-                        if isinstance(info, dict)
-                        else {}
-                    )
-                    filename = str(attr.get("n") or f"{node_id}.cbz").strip()
-                    fmt = _normalize_format("", filename=filename)
-                    safe_name = _sanitize_filename(filename, default_ext=f".{fmt.lower()}")
-                    title = Path(safe_name).stem
-                    size_bytes = int(info.get("s") or 0) if isinstance(info, dict) else 0
-                    item: dict[str, Any] = {
-                        "id": f"mega-{parsed['folder_id'][:8]}-{node_id}",
-                        "title": title,
-                        "category": _detect_category(title, safe_name, fmt, ""),
-                        "format": fmt,
-                        "size": _format_size(size_bytes),
-                        "size_bytes": size_bytes,
-                        "filename": safe_name,
-                        "remote_folder": "",
-                        "download_url": f"mega-node://{parsed['folder_id']}/{node_id}#{_mega_b64_encode(file_key)}",
-                        "is_template": False,
-                    }
-                    items = [_enrich_series_metadata(item)]
-                    source_label = "MEGA Dosya"
-                else:
-                    raise ValueError("Desteklenmeyen MEGA bağlantısı.")
-            elif configured_url.lower().startswith(("http://", "https://")):
-                _ensure_download_deps()
+        merged_items: list[dict[str, Any]] = []
+        source_errors: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+
+        if sources:
+            loaded_labels: list[str] = []
+            for src in sources:
+                sid = str(src.get("id") or "").strip() or "src"
+                sname = str(src.get("name") or "").strip() or "Uzak Kaynak"
+                surl = str(src.get("url") or "").strip()
+                if not surl:
+                    continue
                 try:
-                    resp = requests.get(configured_url, timeout=15)
-                except requests.RequestException as exc:
-                    raise RuntimeError("Uzak katalog adresine bağlanılamadı.") from exc
-                if resp.status_code >= 400:
-                    raise RuntimeError("Uzak katalog listesi alınamadı. Lütfen adresi kontrol edin.")
-                try:
-                    raw_data = resp.json()
-                except ValueError as exc:
-                    raise RuntimeError("Uzak katalog geçerli bir JSON listesi değil.") from exc
-                items = self._normalize_catalog_entries(raw_data)
-                source_label = "Uzak Katalog"
+                    src_items, resolved_label = self._load_single_source(surl, sname)
+                    loaded_labels.append(resolved_label)
+                    for it in src_items:
+                        entry = dict(it)
+                        raw_id = str(entry.get("id") or "")
+                        if not raw_id or raw_id in seen_ids:
+                            raw_id = f"{sid}-{raw_id or len(merged_items) + 1}"
+                        seen_ids.add(raw_id)
+                        entry["id"] = raw_id
+                        entry["source_id"] = sid
+                        entry["source_name"] = sname
+                        merged_items.append(entry)
+                except Exception as exc:
+                    source_errors.append(
+                        {
+                            "id": sid,
+                            "name": sname,
+                            "url": surl,
+                            "error": str(exc).strip() or "Kaynak yüklenemedi.",
+                            "error_code": str(getattr(exc, "code", "") or ""),
+                        }
+                    )
+
+            if len(sources) == 1:
+                source_label = loaded_labels[0] if loaded_labels else sources[0]["name"]
             else:
-                local_path = Path(configured_url)
-                if not local_path.exists() or not local_path.is_file():
-                    raise FileNotFoundError("Belirtilen katalog dosyası bulunamadı.")
-                try:
-                    with local_path.open("r", encoding="utf-8") as fh:
-                        raw_data = json.load(fh)
-                except (OSError, json.JSONDecodeError) as exc:
-                    raise RuntimeError("Belirtilen katalog JSON dosyası okunamadı.") from exc
-                items = self._normalize_catalog_entries(raw_data)
-                source_label = local_path.name
+                source_label = f"{len(sources)} kaynak"
         else:
             if not REMOTE_CATALOG_FILE.exists():
-                items = []
+                merged_items = []
                 source_label = "Yerel Katalog"
             else:
                 try:
                     with REMOTE_CATALOG_FILE.open("r", encoding="utf-8") as fh:
                         raw_data = json.load(fh)
+                    merged_items = self._normalize_catalog_entries(raw_data)
                 except (OSError, json.JSONDecodeError) as exc:
-                    raise RuntimeError("Yerel remote_catalog.json dosyası okunamadı.") from exc
-                items = self._normalize_catalog_entries(raw_data)
+                    source_errors.append(
+                        {
+                            "id": "local",
+                            "name": "Yerel Katalog",
+                            "url": str(REMOTE_CATALOG_FILE),
+                            "error": f"Yerel remote_catalog.json dosyası okunamadı: {exc}",
+                            "error_code": "",
+                        }
+                    )
                 source_label = "Yerel Katalog"
 
         with self._lock:
             self._catalog_cache_url = cache_key
             self._catalog_cache_time = now
-            self._catalog_cache_items = [dict(item) for item in items]
+            self._catalog_cache_items = [dict(item) for item in merged_items]
+            self._catalog_cache_errors = [dict(err) for err in source_errors]
             self._catalog_cache_source_label = source_label
             self._catalog_cache_version = CATEGORY_RULES_VERSION
 
-        return [dict(item) for item in items], source_label
+        return (
+            [dict(item) for item in merged_items],
+            source_label,
+            [dict(err) for err in source_errors],
+        )
 
     def _build_local_lookup(
         self, library_path: str
@@ -1207,7 +1381,7 @@ class ArchiveDownloadService:
         return series_groups
 
     def get_catalog(self, refresh: bool = False) -> dict[str, Any]:
-        items, source_label = self._load_catalog_raw(refresh=refresh)
+        items, source_label, source_errors = self._load_catalog_raw(refresh=refresh)
         library_path = self.config_service.get_library_path()
         by_filename, by_title_fmt = self._build_local_lookup(library_path)
 
@@ -1253,6 +1427,7 @@ class ArchiveDownloadService:
         return {
             "ok": True,
             "source_label": source_label,
+            "source_errors": source_errors,
             "total": len(enriched),
             "series_count": len(series_groups),
             "library_ready": bool(library_path and Path(library_path).is_dir()),
@@ -1370,7 +1545,7 @@ class ArchiveDownloadService:
         if not library_path or not Path(library_path).is_dir():
             raise ValueError("İndirme yapabilmek için önce geçerli bir kütüphane klasörü seçin.")
 
-        items, _ = self._load_catalog_raw(refresh=False)
+        items, _, _ = self._load_catalog_raw(refresh=False)
         target_item = next((x for x in items if x["id"] == item_id), None)
         if target_item is None:
             raise LookupError("Seçilen öğe arşiv kataloğunda bulunamadı.")
@@ -1415,7 +1590,7 @@ class ArchiveDownloadService:
 
         _ensure_download_deps()
 
-        items, _ = self._load_catalog_raw(refresh=False)
+        items, _, _ = self._load_catalog_raw(refresh=False)
         item_map = {str(x["id"]): x for x in items}
         by_filename, by_title_fmt = self._build_local_lookup(library_path)
 
@@ -1520,7 +1695,7 @@ class ArchiveDownloadService:
             target_item = self._job_items.get(item_id)
 
         if target_item is None:
-            items, _ = self._load_catalog_raw(refresh=False)
+            items, _, _ = self._load_catalog_raw(refresh=False)
             target_item = next((x for x in items if x["id"] == item_id), None)
 
         if target_item is None:

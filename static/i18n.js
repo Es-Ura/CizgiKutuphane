@@ -223,6 +223,30 @@
       toastBookmarkRemoved: "{label} yer imlerinden kaldırıldı.",
       toastAddedToLibrary: "\"{title}\" kütüphaneye eklendi.",
       stepCounter: "Adım {current} / {total}",
+
+      // Uzak Arşiv Kaynakları & Google Drive
+      remoteSourcesModalTitle: "Uzak Arşiv Kaynakları",
+      sourceNamePlaceholder: "Kaynak adı (örn. Marvel MEGA, Kitap Kataloğu)",
+      sourceUrlPlaceholder: "MEGA linki, JSON URL veya Google Drive dosya paylaşım linki",
+      addSourceBtn: "Kaynak Ekle",
+      noRemoteSources: "Henüz uzak kaynak eklenmedi. Boşken yerel data/remote_catalog.json kullanılır.",
+      remoteSourcesHint:
+        "MEGA klasör/dosya linkleri, JSON katalog URL'leri ve Google Drive tekil dosya paylaşım linkleri desteklenir. Google Drive klasör linkleri doğrudan desteklenmez.",
+      driveFolderWarning:
+        "Bu bir Google Drive klasör linki. Google Drive klasörleri doğrudan desteklenmiyor; lütfen tekil dosya paylaşım linki, JSON katalog URL'si veya MEGA klasör linki kullanın.",
+      sourceErrorHeading: "Bazı kaynaklar yüklenemedi:",
+      toastSourceAdded: "\"{name}\" kaynağı eklendi.",
+      toastSourceDeleted: "Kaynak silindi.",
+
+      // Kategoriye Ekle / Taşı Menüsü
+      assignCategoryBtn: "Kategoriye Ekle / Taşı",
+      defaultCategoriesHeading: "Ana Kategori",
+      customCategoriesHeading: "Özel Kategoriler",
+      noCustomCategoriesShort: "Henüz özel kategori yok",
+      newCustomCategoryBtn: "+ Yeni Özel Kategori",
+      toastCategorySaved: "Kategori \"{cat}\" olarak kaydedildi.",
+      toastAddedToCustom: "\"{title}\" — \"{list}\" kategorisine eklendi.",
+      toastRemovedFromCustom: "\"{title}\" — \"{list}\" kategorisinden çıkarıldı.",
     },
 
     en: {
@@ -446,6 +470,30 @@
       toastBookmarkRemoved: "{label} removed from bookmarks.",
       toastAddedToLibrary: "\"{title}\" added to library.",
       stepCounter: "Step {current} / {total}",
+
+      // Remote Archive Sources & Google Drive
+      remoteSourcesModalTitle: "Remote Archive Sources",
+      sourceNamePlaceholder: "Source name (e.g. Marvel MEGA, Book Catalog)",
+      sourceUrlPlaceholder: "MEGA link, JSON URL, or Google Drive file share link",
+      addSourceBtn: "Add Source",
+      noRemoteSources: "No remote sources added yet. The local data/remote_catalog.json is used when empty.",
+      remoteSourcesHint:
+        "MEGA folder/file links, JSON catalog URLs, and single Google Drive file share links are supported. Google Drive folder links are not directly supported.",
+      driveFolderWarning:
+        "This is a Google Drive folder link. Google Drive folders are not directly supported; please use a single file share link, a JSON catalog URL, or a MEGA folder link.",
+      sourceErrorHeading: "Some sources could not be loaded:",
+      toastSourceAdded: "Source \"{name}\" added.",
+      toastSourceDeleted: "Source removed.",
+
+      // Add to / Move to Category Menu
+      assignCategoryBtn: "Add to / Move to Category",
+      defaultCategoriesHeading: "Default Category",
+      customCategoriesHeading: "Custom Categories",
+      noCustomCategoriesShort: "No custom categories yet",
+      newCustomCategoryBtn: "+ New Custom Category",
+      toastCategorySaved: "Category saved as \"{cat}\".",
+      toastAddedToCustom: "\"{title}\" added to \"{list}\".",
+      toastRemovedFromCustom: "\"{title}\" removed from \"{list}\".",
     },
   };
 

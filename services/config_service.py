@@ -112,6 +112,80 @@ class ConfigService:
                 return saved
             return os.getenv("REMOTE_ARCHIVE_URL", "").strip()
 
+    def get_remote_sources(self) -> list[dict[str, str]]:
+        with _lock:
+            raw = self._load_raw_config()
+            if "remote_sources" in raw and isinstance(raw.get("remote_sources"), list):
+                cleaned: list[dict[str, str]] = []
+                for entry in raw["remote_sources"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    url = str(entry.get("url", "")).strip()
+                    if not url:
+                        continue
+                    sid = str(entry.get("id", "")).strip() or f"src-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]}"
+                    name = str(entry.get("name", "")).strip() or "Uzak Kaynak"
+                    cleaned.append({"id": sid, "name": name, "url": url})
+                return cleaned
+
+            # Geriye dönük uyumluluk: eski tekil remote_archive_url varsa ilk kaynak olarak sun
+            legacy = str(raw.get("remote_archive_url", "")).strip() or os.getenv("REMOTE_ARCHIVE_URL", "").strip()
+            if legacy:
+                return [{"id": "src-legacy", "name": "Ana Kaynak", "url": legacy}]
+            return []
+
+    def add_remote_source(self, name: str, url: str) -> dict[str, str]:
+        cleaned_url = str(url or "").strip()
+        if not cleaned_url:
+            raise ValueError("Kaynak URL'si boş olamaz.")
+        cleaned_name = " ".join(str(name or "").split()).strip() or "Uzak Kaynak"
+        if len(cleaned_name) > 64:
+            cleaned_name = cleaned_name[:64].strip()
+
+        with _lock:
+            raw = self._load_raw_config()
+            if "remote_sources" in raw and isinstance(raw.get("remote_sources"), list):
+                sources = [dict(x) for x in raw["remote_sources"] if isinstance(x, dict)]
+            else:
+                sources = []
+                legacy = str(raw.get("remote_archive_url", "")).strip()
+                if legacy:
+                    sources.append({"id": "src-legacy", "name": "Ana Kaynak", "url": legacy})
+
+            for existing in sources:
+                if str(existing.get("url", "")).strip() == cleaned_url:
+                    raise ValueError("Bu kaynak URL'si zaten ekli.")
+
+            seed = f"{cleaned_url}:{time.time()}"
+            entry = {
+                "id": f"src-{hashlib.sha1(seed.encode('utf-8')).hexdigest()[:8]}",
+                "name": cleaned_name,
+                "url": cleaned_url,
+            }
+            sources.append(entry)
+            raw["remote_sources"] = sources
+            _write_json(CONFIG_FILE, raw)
+            return entry
+
+    def delete_remote_source(self, source_id: str) -> list[dict[str, str]]:
+        with _lock:
+            raw = self._load_raw_config()
+            if "remote_sources" in raw and isinstance(raw.get("remote_sources"), list):
+                sources = [
+                    dict(x)
+                    for x in raw["remote_sources"]
+                    if isinstance(x, dict) and str(x.get("id", "")) != source_id
+                ]
+            else:
+                sources = []
+                if source_id == "src-legacy":
+                    raw["remote_archive_url"] = ""
+            raw["remote_sources"] = sources
+            if source_id == "src-legacy":
+                raw["remote_archive_url"] = ""
+            _write_json(CONFIG_FILE, raw)
+        return self.get_remote_sources()
+
     def get_tutorial_seen(self) -> bool:
         with _lock:
             raw = self._load_raw_config()
@@ -150,6 +224,7 @@ class ConfigService:
             "gemini_model": self.get_gemini_model(),
             "unrar_path": self.get_unrar_path(),
             "remote_archive_url": self.get_remote_archive_url(),
+            "remote_sources": self.get_remote_sources(),
             "tutorial_seen": self.get_tutorial_seen(),
             "language": self.get_language(),
             "has_api_key": bool(api_key),
@@ -455,6 +530,34 @@ class ConfigService:
                 raise KeyError("Belirtilen özel liste bulunamadı.")
             _write_json(CUSTOM_LISTS_FILE, {"lists": lists})
             return target
+
+    def toggle_item_in_custom_list(self, list_id: str, item_key: str) -> dict[str, Any]:
+        cleaned_key = str(item_key or "").strip()
+        if not cleaned_key:
+            raise ValueError("Geçersiz öğe anahtarı.")
+
+        with _lock:
+            raw = _read_json(CUSTOM_LISTS_FILE, {"lists": []})
+            lists = raw.get("lists") if isinstance(raw.get("lists"), list) else []
+            target: dict[str, Any] | None = None
+            added = False
+            for entry in lists:
+                if isinstance(entry, dict) and str(entry.get("id", "")) == list_id:
+                    keys = [str(k).strip() for k in (entry.get("item_keys") or []) if str(k).strip()]
+                    if cleaned_key in keys:
+                        keys = [k for k in keys if k != cleaned_key]
+                        added = False
+                    else:
+                        keys.append(cleaned_key)
+                        added = True
+                    entry["item_keys"] = keys
+                    entry["updated_at"] = time.time()
+                    target = dict(entry)
+                    break
+            if target is None:
+                raise KeyError("Belirtilen özel liste bulunamadı.")
+            _write_json(CUSTOM_LISTS_FILE, {"lists": lists})
+            return {"added": added, "list": target, "lists": lists}
 
     # --- Yer İmleri (Sayfa Kaydetme) ---
 

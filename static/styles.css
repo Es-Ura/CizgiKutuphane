@@ -3505,6 +3505,240 @@ body.ai-drawer-open .nav-next {
   }
 }
 
+/* KART KATEGORİ MENÜ BUTONU & KATEGORİYE EKLE / TAŞI MENÜSÜ */
+.card-menu-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: rgba(20, 20, 23, 0.88);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.comic-card:hover .card-menu-btn,
+.comic-card:focus-within .card-menu-btn,
+.card-menu-btn:focus {
+  opacity: 1;
+}
+
+.card-menu-btn:hover {
+  background: var(--surface-3);
+}
+
+.item-category-menu {
+  position: fixed;
+  z-index: 95;
+  width: 232px;
+  max-height: 75vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.76);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.icm-header {
+  padding: 5px 8px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.icm-section-title {
+  padding: 4px 8px 2px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.icm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.icm-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.icm-option:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.icm-option.active {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.icm-check {
+  font-size: 0.78rem;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.icm-empty {
+  padding: 5px 8px;
+  font-size: 0.75rem;
+  color: var(--text-soft);
+}
+
+.icm-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
+}
+
+.icm-footer-btn {
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.icm-footer-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* UZAK ARŞİV KAYNAKLARI & HATA BANDI */
+.archive-source-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: rgba(224, 108, 117, 0.08);
+  border: 1px solid rgba(224, 108, 117, 0.32);
+  color: #f3b5ba;
+  font-size: 0.8rem;
+}
+
+.archive-source-errors-title {
+  font-weight: 600;
+  color: #f8c8cc;
+}
+
+.archive-source-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.archive-source-error-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.remote-sources-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.remote-source-form {
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.remote-source-form input {
+  height: 32px;
+}
+
+.remote-sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.remote-source-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.remote-source-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.remote-source-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.remote-source-url {
+  font-size: 0.74rem;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .remote-source-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ÖZEL KATEGORİLER & LİSTELER + OKUYUCU ARAÇLARI */
 .custom-category-pills {
   display: inline-flex;
