@@ -19,7 +19,26 @@
     }
   }
 
-  const TUTORIAL_SEEN_KEY = "cizgi_tutorial_seen";
+  function t(key, params) {
+    if (window.CizgiI18n && typeof window.CizgiI18n.t === "function") {
+      return window.CizgiI18n.t(key, params);
+    }
+    return key;
+  }
+
+  function trCat(cat) {
+    if (window.CizgiI18n && typeof window.CizgiI18n.translateCategory === "function") {
+      return window.CizgiI18n.translateCategory(cat);
+    }
+    return cat;
+  }
+
+  function getGuideSteps() {
+    if (window.CizgiI18n && typeof window.CizgiI18n.getGuideSteps === "function") {
+      return window.CizgiI18n.getGuideSteps();
+    }
+    return GUIDE_STEPS;
+  }
 
   const GUIDE_STEPS = [
     {
@@ -50,6 +69,13 @@
       tip: "İpucu: Bağlantı anahtarını üst çubuktaki Ayarlar menüsünden ekleyebilir veya değiştirebilirsin.",
       icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>`,
     },
+    {
+      kicker: "Adım 5 · Arşiv & İndirme",
+      title: "Uzak Arşivden Tek Tıkla veya Toplu İndir",
+      desc: "Ayarlar'daki Uzak Arşiv Linki alanına kendi katalog adresini veya MEGA klasör bağlantını ekle. Üst bardaki Arşiv sekmesinde Marvel, DC, Manga, Bağımsız ve Kitap kategorilerine göre arayabilir, tekil ya da Tümünü İndir ile tüm seriyi sıraya alabilirsin.",
+      tip: "İpucu: İndirilen dosyalar otomatik olarak kendi seri klasörüne kaydedilir ve sağ üstteki İndirmeler bölümünden canlı olarak takip edilebilir.",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+    },
   ];
 
   const state = {
@@ -57,6 +83,9 @@
       library_path: "",
       gemini_model: "gemini-3.5-flash-lite",
       unrar_path: "",
+      remote_archive_url: "",
+      tutorial_seen: false,
+      language: "tr",
       has_api_key: false,
       api_key_source: "none",
       api_key_masked: "",
@@ -172,6 +201,42 @@
     // Kullanım rehberi durumu
     guideStep: 0,
     guideShowShortcuts: false,
+
+    // Arşiv / İndirme durumu
+    archiveItems: [],
+    archiveLoaded: false,
+    archiveSourceLabel: "",
+    archiveCategory: "all",
+    archiveSearch: "",
+    archiveGroupMode: "series", // "series" | "flat"
+    archiveCollapsedSeries: new Set(),
+    downloadQueueJobs: [],
+    downloadQueueSummary: {
+      active: 0,
+      queued: 0,
+      completed: 0,
+      error: 0,
+      cancelled: 0,
+      total: 0,
+    },
+    downloadManagerOpen: false,
+    downloadQueuePollTimer: null,
+    notifiedCompletedIds: new Set(),
+
+    // Özel Kategoriler & Listeler
+    customLists: [],
+    selectedCustomListId: null,
+    customListSearchQuery: "",
+
+    // Okuyucu Araçları (Otomatik Kaydırma, Büyüteç, Yer İmleri)
+    autoScrollActive: false,
+    autoScrollPaused: false,
+    autoScrollSpeed: 75,
+    magnifierActive: false,
+    currentBookmarks: [],
+    readerBarsPinned: false,
+    readerHoverTop: false,
+    readerHoverBottom: false,
   };
 
   const el = {
@@ -191,6 +256,15 @@
     viewModeButtons: Array.from(document.querySelectorAll("[data-view-mode]")),
     categoryFilterToggle: document.getElementById("categoryFilterToggle"),
     categoryFilterButtons: Array.from(document.querySelectorAll("[data-category-filter]")),
+    customCategoryPills: document.getElementById("customCategoryPills"),
+    openCustomListsBtn: document.getElementById("openCustomListsBtn"),
+    customListsModal: document.getElementById("customListsModal"),
+    createCustomListForm: document.getElementById("createCustomListForm"),
+    customListNameInput: document.getElementById("customListNameInput"),
+    customListsSidebar: document.getElementById("customListsSidebar"),
+    customListEditorTitle: document.getElementById("customListEditorTitle"),
+    customListItemSearch: document.getElementById("customListItemSearch"),
+    customListItemsGrid: document.getElementById("customListItemsGrid"),
     seriesHeader: document.getElementById("seriesHeader"),
     backFromSeriesBtn: document.getElementById("backFromSeriesBtn"),
     seriesHeaderTitle: document.getElementById("seriesHeaderTitle"),
@@ -255,6 +329,36 @@
     orderContinueLabel: document.getElementById("orderContinueLabel"),
     orderItemsList: document.getElementById("orderItemsList"),
 
+    // Arşiv / İndirme Görünümü
+    archiveSection: document.getElementById("archiveSection"),
+    archiveSourceMeta: document.getElementById("archiveSourceMeta"),
+    archiveCategoryToggle: document.getElementById("archiveCategoryToggle"),
+    archiveCategoryButtons: Array.from(document.querySelectorAll("[data-archive-category]")),
+    archiveSearchInput: document.getElementById("archiveSearchInput"),
+    refreshArchiveBtn: document.getElementById("refreshArchiveBtn"),
+    archiveSettingsBtn: document.getElementById("archiveSettingsBtn"),
+    archiveNoFolderNotice: document.getElementById("archiveNoFolderNotice"),
+    archiveSelectFolderBtn: document.getElementById("archiveSelectFolderBtn"),
+    archiveLoading: document.getElementById("archiveLoading"),
+    archiveError: document.getElementById("archiveError"),
+    archiveEmpty: document.getElementById("archiveEmpty"),
+    archiveEmptyDesc: document.getElementById("archiveEmptyDesc"),
+    archiveList: document.getElementById("archiveList"),
+    archiveViewToggle: document.getElementById("archiveViewToggle"),
+    archiveGroupModeButtons: Array.from(document.querySelectorAll("[data-archive-group-mode]")),
+    archiveOpenDownloadsBtn: document.getElementById("archiveOpenDownloadsBtn"),
+    archiveDownloadsCount: document.getElementById("archiveDownloadsCount"),
+
+    // İndirme Yöneticisi
+    downloadsToggleBtn: document.getElementById("downloadsToggleBtn"),
+    downloadsBadgeCount: document.getElementById("downloadsBadgeCount"),
+    downloadManagerDrawer: document.getElementById("downloadManagerDrawer"),
+    downloadManagerSummary: document.getElementById("downloadManagerSummary"),
+    clearFinishedDownloadsBtn: document.getElementById("clearFinishedDownloadsBtn"),
+    closeDownloadManagerBtn: document.getElementById("closeDownloadManagerBtn"),
+    downloadManagerEmpty: document.getElementById("downloadManagerEmpty"),
+    downloadManagerList: document.getElementById("downloadManagerList"),
+
     openFolderModalBtn: document.getElementById("openFolderModalBtn"),
     emptySelectFolderBtn: document.getElementById("emptySelectFolderBtn"),
     refreshLibraryBtn: document.getElementById("refreshLibraryBtn"),
@@ -284,6 +388,28 @@
     zoomInBtn: document.getElementById("zoomInBtn"),
     zoomOutBtn: document.getElementById("zoomOutBtn"),
     zoomResetBtn: document.getElementById("zoomResetBtn"),
+    zoomPopover: document.getElementById("zoomPopover"),
+    zoomPresetButtons: Array.from(document.querySelectorAll("[data-zoom-preset]")),
+    zoomRangeSlider: document.getElementById("zoomRangeSlider"),
+    zoomSliderValue: document.getElementById("zoomSliderValue"),
+    zoomCustomForm: document.getElementById("zoomCustomForm"),
+    zoomCustomInput: document.getElementById("zoomCustomInput"),
+    autoScrollBtn: document.getElementById("autoScrollBtn"),
+    autoScrollBar: document.getElementById("autoScrollBar"),
+    autoScrollPresetButtons: Array.from(document.querySelectorAll("[data-scroll-speed]")),
+    autoScrollSlowerBtn: document.getElementById("autoScrollSlowerBtn"),
+    autoScrollFasterBtn: document.getElementById("autoScrollFasterBtn"),
+    autoScrollSpeedLabel: document.getElementById("autoScrollSpeedLabel"),
+    autoScrollPauseBtn: document.getElementById("autoScrollPauseBtn"),
+    autoScrollCloseBtn: document.getElementById("autoScrollCloseBtn"),
+    magnifierBtn: document.getElementById("magnifierBtn"),
+    magnifierLens: document.getElementById("magnifierLens"),
+    bookmarkBtn: document.getElementById("bookmarkBtn"),
+    bookmarkListBtn: document.getElementById("bookmarkListBtn"),
+    bookmarkCountBadge: document.getElementById("bookmarkCountBadge"),
+    bookmarksPopover: document.getElementById("bookmarksPopover"),
+    bookmarksEmpty: document.getElementById("bookmarksEmpty"),
+    bookmarksList: document.getElementById("bookmarksList"),
     fullscreenBtn: document.getElementById("fullscreenBtn"),
     readerModeButtons: Array.from(document.querySelectorAll(".seg-btn[data-reader-mode]")),
     fitButtons: Array.from(document.querySelectorAll(".seg-btn[data-fit]")),
@@ -350,6 +476,7 @@
 
     // Ayarlar Modalı
     settingsModal: document.getElementById("settingsModal"),
+    languageButtons: Array.from(document.querySelectorAll("[data-lang-select]")),
     settingsForm: document.getElementById("settingsForm"),
     settingsApiStatus: document.getElementById("settingsApiStatus"),
     settingsApiKey: document.getElementById("settingsApiKey"),
@@ -358,6 +485,7 @@
     settingsLibraryPath: document.getElementById("settingsLibraryPath"),
     settingsToolStatus: document.getElementById("settingsToolStatus"),
     settingsUnrarPath: document.getElementById("settingsUnrarPath"),
+    settingsRemoteArchiveUrl: document.getElementById("settingsRemoteArchiveUrl"),
 
     // Ön Okuma Rehberi Modalı
     prereqModal: document.getElementById("prereqModal"),
@@ -377,6 +505,7 @@
     guideStepCounter: document.getElementById("guideStepCounter"),
     guideStepDots: Array.from(document.querySelectorAll("[data-guide-step]")),
     guideSkipBtn: document.getElementById("guideSkipBtn"),
+    guideCloseBtn: document.getElementById("guideCloseBtn"),
     guideStepIcon: document.getElementById("guideStepIcon"),
     guideStepKicker: document.getElementById("guideStepKicker"),
     guideStepTitle: document.getElementById("guideStepTitle"),
@@ -501,21 +630,266 @@
       !el.settingsModal.classList.contains("hidden") ||
       !el.folderModal.classList.contains("hidden") ||
       !el.prereqModal.classList.contains("hidden") ||
-      !el.guideModal.classList.contains("hidden")
+      !el.guideModal.classList.contains("hidden") ||
+      !el.customListsModal.classList.contains("hidden")
     );
   }
 
-  function hasSeenTutorial() {
+  // --- Özel Kategoriler & Listeler ---
+
+  function getActiveCustomList() {
+    if (!state.categoryFilter.startsWith("list:")) return null;
+    const id = state.categoryFilter.slice(5);
+    return state.customLists.find((l) => l.id === id) || null;
+  }
+
+  function getCategoryDisplayLabel(filterVal) {
+    if (filterVal && filterVal.startsWith("list:")) {
+      const found = state.customLists.find((l) => l.id === filterVal.slice(5));
+      return found ? found.name : "Özel Liste";
+    }
+    return filterVal;
+  }
+
+  function syncCategoryFilterActiveState() {
+    const allBtns = el.categoryFilterToggle.querySelectorAll("[data-category-filter]");
+    allBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.categoryFilter === state.categoryFilter);
+    });
+  }
+
+  function renderCustomCategoryPills() {
+    el.customCategoryPills.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (const list of state.customLists) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn";
+      btn.dataset.categoryFilter = `list:${list.id}`;
+      btn.textContent = list.name;
+      btn.addEventListener("click", () => {
+        const nextCat = `list:${list.id}`;
+        if (nextCat === state.categoryFilter) return;
+        state.categoryFilter = nextCat;
+        state.activeSeriesId = null;
+        state.showcaseIndex = 0;
+        el.showcaseTrack.innerHTML = "";
+        renderLibrary();
+      });
+      frag.appendChild(btn);
+    }
+    el.customCategoryPills.appendChild(frag);
+    syncCategoryFilterActiveState();
+  }
+
+  async function loadCustomLists() {
     try {
-      return window.localStorage.getItem(TUTORIAL_SEEN_KEY) === "1";
+      const data = await apiFetch("/api/lists");
+      state.customLists = Array.isArray(data.lists) ? data.lists : [];
+      if (state.categoryFilter.startsWith("list:") && !getActiveCustomList()) {
+        state.categoryFilter = "all";
+      }
+      renderCustomCategoryPills();
     } catch {
-      return true;
+      // Sessizce geç
     }
   }
 
+  function renderCustomListsModal() {
+    el.customListsSidebar.innerHTML = "";
+    if (state.customLists.length === 0) {
+      el.customListsSidebar.innerHTML =
+        '<div class="custom-list-empty">Henüz özel liste oluşturulmadı.</div>';
+      state.selectedCustomListId = null;
+    } else {
+      if (!state.customLists.some((l) => l.id === state.selectedCustomListId)) {
+        state.selectedCustomListId = state.customLists[0].id;
+      }
+      const frag = document.createDocumentFragment();
+      for (const list of state.customLists) {
+        const row = document.createElement("div");
+        row.className = `custom-list-row${list.id === state.selectedCustomListId ? " active" : ""}`;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "custom-list-row-name";
+        nameSpan.textContent = list.name;
+
+        const countSpan = document.createElement("span");
+        countSpan.className = "custom-list-row-count";
+        countSpan.textContent = String((list.item_keys || []).length);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "custom-list-del-btn";
+        delBtn.title = "Listeyi sil";
+        delBtn.setAttribute("aria-label", `${list.name} listesini sil`);
+        delBtn.innerHTML =
+          '<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+        delBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            const data = await apiFetch(`/api/lists/${encodeURIComponent(list.id)}`, {
+              method: "DELETE",
+            });
+            state.customLists = Array.isArray(data.lists) ? data.lists : [];
+            if (state.categoryFilter === `list:${list.id}`) {
+              state.categoryFilter = "all";
+            }
+            if (state.selectedCustomListId === list.id) {
+              state.selectedCustomListId = state.customLists[0] ? state.customLists[0].id : null;
+            }
+            renderCustomCategoryPills();
+            renderCustomListsModal();
+            renderLibrary();
+            showToast(`"${list.name}" listesi silindi.`, "info");
+          } catch (err) {
+            showToast(err.message || "Liste silinemedi.", "error");
+          }
+        });
+
+        row.appendChild(nameSpan);
+        row.appendChild(countSpan);
+        row.appendChild(delBtn);
+        row.addEventListener("click", () => {
+          state.selectedCustomListId = list.id;
+          renderCustomListsModal();
+        });
+        frag.appendChild(row);
+      }
+      el.customListsSidebar.appendChild(frag);
+    }
+
+    const activeList = state.customLists.find((l) => l.id === state.selectedCustomListId) || null;
+    el.customListItemsGrid.innerHTML = "";
+    if (!activeList) {
+      el.customListEditorTitle.textContent = "Bir liste seçin";
+      el.customListItemSearch.classList.add("hidden");
+      el.customListItemsGrid.innerHTML =
+        '<div class="custom-list-empty">Seri veya kitap eklemek için yukarıdan yeni bir liste oluşturun.</div>';
+      return;
+    }
+
+    el.customListEditorTitle.textContent = `${activeList.name} (${(activeList.item_keys || []).length})`;
+    el.customListItemSearch.classList.remove("hidden");
+
+    const q = state.customListSearchQuery.trim().toLocaleLowerCase("tr");
+    const selectedSet = new Set(activeList.item_keys || []);
+    const candidates = state.series.filter((s) => {
+      if (!q) return true;
+      return String(s.title || "").toLocaleLowerCase("tr").includes(q);
+    });
+
+    if (candidates.length === 0) {
+      el.customListItemsGrid.innerHTML =
+        '<div class="custom-list-empty">Eşleşen seri veya kitap bulunamadı.</div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const s of candidates) {
+      const key = s.series_key || s.id;
+      const label = document.createElement("label");
+      label.className = "custom-list-check-row";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = selectedSet.has(key);
+      checkbox.addEventListener("change", async () => {
+        if (checkbox.checked) {
+          selectedSet.add(key);
+        } else {
+          selectedSet.delete(key);
+        }
+        try {
+          const data = await apiFetch(
+            `/api/lists/${encodeURIComponent(activeList.id)}/items`,
+            {
+              method: "POST",
+              body: JSON.stringify({ item_keys: Array.from(selectedSet) }),
+            }
+          );
+          state.customLists = Array.isArray(data.lists) ? data.lists : state.customLists;
+          renderCustomCategoryPills();
+          renderCustomListsModal();
+          if (state.categoryFilter === `list:${activeList.id}`) {
+            renderLibrary();
+          }
+        } catch (err) {
+          showToast(err.message || "Liste güncellenemedi.", "error");
+        }
+      });
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "custom-list-check-title";
+      titleSpan.textContent = s.title;
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "custom-list-check-meta";
+      metaSpan.textContent = s.count > 1 ? `${s.count} sayı` : s.format || "";
+
+      label.appendChild(checkbox);
+      label.appendChild(titleSpan);
+      label.appendChild(metaSpan);
+      frag.appendChild(label);
+    }
+    el.customListItemsGrid.appendChild(frag);
+  }
+
+  function openCustomListsModal() {
+    state.customListSearchQuery = "";
+    el.customListItemSearch.value = "";
+    renderCustomListsModal();
+    openModal(el.customListsModal);
+  }
+
+  function applyLanguage(lang, { persist = false, notify = false } = {}) {
+    const norm = String(lang || "tr").trim().toLowerCase() === "en" ? "en" : "tr";
+    state.settings.language = norm;
+    if (window.CizgiI18n && typeof window.CizgiI18n.setLang === "function") {
+      window.CizgiI18n.setLang(norm);
+    }
+    el.languageButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.langSelect === norm);
+    });
+
+    updateStatusIndicators();
+    if (!el.guideModal.classList.contains("hidden")) {
+      renderGuideStep();
+    }
+    if (!el.customListsModal.classList.contains("hidden")) {
+      renderCustomListsModal();
+    }
+    renderDownloadManager();
+    if (state.readerOpen) {
+      syncAutoScrollUi();
+      updateBookmarkUi();
+    }
+    if (state.comics.length > 0 || state.viewMode === "archive" || !state.settings.library_path) {
+      renderLibrary();
+    }
+
+    if (notify) {
+      showToast(t("toastLanguageSaved"), "success");
+    }
+    if (persist) {
+      apiFetch("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ language: norm }),
+      }).catch(() => {});
+    }
+  }
+
+  function hasSeenTutorial() {
+    return Boolean(state.settings && state.settings.tutorial_seen);
+  }
+
   function renderGuideStep() {
-    const step = GUIDE_STEPS[state.guideStep] || GUIDE_STEPS[0];
-    el.guideStepCounter.textContent = `Adım ${state.guideStep + 1} / ${GUIDE_STEPS.length}`;
+    const steps = getGuideSteps();
+    const step = steps[state.guideStep] || steps[0];
+    el.guideStepCounter.textContent = t("stepCounter", {
+      current: state.guideStep + 1,
+      total: steps.length,
+    });
     el.guideStepIcon.innerHTML = step.icon;
     el.guideStepKicker.textContent = step.kicker;
     el.guideStepTitle.textContent = step.title;
@@ -529,9 +903,9 @@
     });
 
     el.guidePrevBtn.disabled = state.guideStep === 0;
-    const isLast = state.guideStep === GUIDE_STEPS.length - 1;
-    el.guideNextBtn.textContent = isLast ? "Başla" : "İleri";
-    el.guideSkipBtn.textContent = state.guideShowShortcuts ? "Kapat" : "Atla";
+    const isLast = state.guideStep === steps.length - 1;
+    el.guideNextBtn.textContent = isLast ? t("start") : t("nextStep");
+    el.guideSkipBtn.textContent = state.guideShowShortcuts ? t("close") : t("skip");
     el.guideShortcuts.classList.toggle("hidden", !state.guideShowShortcuts);
   }
 
@@ -543,8 +917,17 @@
   }
 
   function closeGuideModal(markSeen = true) {
-    if (markSeen) saveStoredPref(TUTORIAL_SEEN_KEY, "1");
+    const shouldPersist = markSeen && !state.settings.tutorial_seen;
+    if (markSeen) {
+      state.settings.tutorial_seen = true;
+    }
     closeModal(el.guideModal);
+    if (shouldPersist) {
+      apiFetch("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ tutorial_seen: true }),
+      }).catch(() => {});
+    }
   }
 
   // --- Durum & Ayarlar ---
@@ -555,7 +938,7 @@
       ? "Bağlantı aktif"
       : "Bağlantı anahtarı tanımlı değil";
 
-    el.currentFolderLabel.textContent = state.settings.library_path || "Klasör seç";
+    el.currentFolderLabel.textContent = state.settings.library_path || t("folderSelect");
     el.aiMissingKeyNotice.classList.toggle("hidden", Boolean(state.settings.has_api_key));
 
     const needsUnrar =
@@ -576,7 +959,7 @@
     const data = await apiFetch("/api/status");
     state.settings = data.settings;
     state.tools = data.tools;
-    updateStatusIndicators();
+    applyLanguage(state.settings.language || "tr", { persist: false });
   }
 
   // --- Kütüphane Verisi & Filtreleme ---
@@ -765,8 +1148,14 @@
   function getFilteredAndSortedComics(sourceList = state.comics, preserveIssueOrder = false) {
     const q = state.searchQuery.trim().toLocaleLowerCase("tr");
     const filterCat = !preserveIssueOrder ? state.categoryFilter : "all";
+    const activeList = filterCat.startsWith("list:") ? getActiveCustomList() : null;
+    const listKeySet = activeList ? new Set(activeList.item_keys || []) : null;
     let list = sourceList.filter((c) => {
-      if (filterCat !== "all" && c.category !== filterCat) return false;
+      if (listKeySet) {
+        if (!listKeySet.has(c.series_key)) return false;
+      } else if (filterCat !== "all" && c.category !== filterCat) {
+        return false;
+      }
       if (!preserveIssueOrder && !matchesFormatFilter(c.format)) return false;
       if (!q) return true;
       return (
@@ -811,8 +1200,14 @@
   function getFilteredAndSortedSeries() {
     const q = state.searchQuery.trim().toLocaleLowerCase("tr");
     const filterCat = state.categoryFilter;
+    const activeList = filterCat.startsWith("list:") ? getActiveCustomList() : null;
+    const listKeySet = activeList ? new Set(activeList.item_keys || []) : null;
     let list = state.series.filter((s) => {
-      if (filterCat !== "all" && s.category !== filterCat) return false;
+      if (listKeySet) {
+        if (!listKeySet.has(s.series_key || s.id)) return false;
+      } else if (filterCat !== "all" && s.category !== filterCat) {
+        return false;
+      }
       if (!matchesFormatFilter(s.format)) return false;
       if (!q) return true;
       if (s.title.toLocaleLowerCase("tr").includes(q)) return true;
@@ -1371,15 +1766,23 @@
     el.showcaseFormatBadge.classList.toggle("is-epub", fmtText === "EPUB");
 
     if (active.category) {
-      el.showcaseCategoryText.textContent = active.category;
+      el.showcaseCategoryText.textContent = trCat(active.category);
       el.showcaseCategoryBadge.classList.remove("is-unset");
     } else {
-      el.showcaseCategoryText.textContent = "Kategori +";
+      el.showcaseCategoryText.textContent = state.settings.language === "en" ? "Category +" : "Kategori +";
       el.showcaseCategoryBadge.classList.add("is-unset");
     }
 
     el.showcaseSubtitle.textContent = active.subtitle;
-    el.showcaseActionBtn.textContent = active.actionLabel;
+    const translatedAction =
+      active.actionLabel === "Seriyi Aç"
+        ? t("openSeries")
+        : active.actionLabel === "Devam Et"
+          ? t("continueReading")
+          : active.actionLabel === "Oku"
+            ? t("readNow")
+            : active.actionLabel;
+    el.showcaseActionBtn.textContent = translatedAction;
     el.showcaseCounter.textContent = `${activeIdx + 1} / ${items.length}`;
 
     if (active.progressPct > 0) {
@@ -2146,6 +2549,771 @@
     el.ordersGrid.appendChild(fragment);
   }
 
+  // --- Arşiv / Seri Gruplama & Kuyruk Tabanlı İndirme Yöneticisi ---
+
+  function stopDownloadQueuePolling() {
+    if (state.downloadQueuePollTimer) {
+      clearInterval(state.downloadQueuePollTimer);
+      state.downloadQueuePollTimer = null;
+    }
+  }
+
+  function startDownloadQueuePolling() {
+    if (state.downloadQueuePollTimer) return;
+    state.downloadQueuePollTimer = setInterval(async () => {
+      await fetchDownloadQueueOnce();
+    }, 850);
+  }
+
+  function setDownloadManagerOpen(isOpen) {
+    state.downloadManagerOpen = Boolean(isOpen);
+    el.downloadManagerDrawer.classList.toggle("hidden", !state.downloadManagerOpen);
+    if (state.downloadManagerOpen) {
+      renderDownloadManager();
+      fetchDownloadQueueOnce();
+    }
+  }
+
+  async function refreshLibraryDataSilently() {
+    try {
+      const data = await apiFetch("/api/library?refresh=false");
+      state.comics = data.comics || [];
+      state.series = data.series || [];
+      state.stats = data.stats || state.stats;
+      state.tools = { ...state.tools, ...(data.tools || {}) };
+      updateStatusIndicators();
+      if (state.viewMode !== "archive" && state.viewMode !== "orders" && !state.readerOpen && !state.epubOpen) {
+        renderLibrary();
+      }
+    } catch {
+      // Sessizce geç
+    }
+  }
+
+  function archiveIssueSort(a, b) {
+    const aHas = a.issue_number !== null && a.issue_number !== undefined;
+    const bHas = b.issue_number !== null && b.issue_number !== undefined;
+    if (aHas && bHas && a.issue_number !== b.issue_number) {
+      return a.issue_number - b.issue_number;
+    }
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    return String(a.title || "").localeCompare(String(b.title || ""), "tr", { numeric: true });
+  }
+
+  function syncQueueToArchiveItems(jobs) {
+    const jobMap = new Map(jobs.map((j) => [j.item_id, j]));
+    let anyNewlyCompleted = false;
+    let firstCompletedTitle = "";
+
+    for (const item of state.archiveItems) {
+      const job = jobMap.get(item.id);
+      if (!job) {
+        if (item.download_status === "downloading" || item.download_status === "queued") {
+          item.download_status = item.downloaded ? "completed" : "idle";
+          item.progress_pct = item.downloaded ? 100 : 0;
+          item.download_message = "";
+        }
+        continue;
+      }
+
+      const prevStatus = item.download_status;
+      item.download_status = job.status || "idle";
+      item.progress_pct = Number(job.progress_pct) || 0;
+      item.download_message = job.message || "";
+      if (job.comic_id) item.comic_id = job.comic_id;
+
+      if (job.status === "completed") {
+        item.downloaded = true;
+        item.progress_pct = 100;
+        if (prevStatus !== "completed" && !state.notifiedCompletedIds.has(job.item_id)) {
+          state.notifiedCompletedIds.add(job.item_id);
+          anyNewlyCompleted = true;
+          if (!firstCompletedTitle) firstCompletedTitle = item.title || job.title || "Dosya";
+        }
+      }
+    }
+
+    for (const job of jobs) {
+      if (
+        job.status === "completed" &&
+        !state.notifiedCompletedIds.has(job.item_id) &&
+        state.downloadQueueJobs.some(
+          (prev) =>
+            prev.item_id === job.item_id &&
+            (prev.status === "downloading" || prev.status === "queued")
+        )
+      ) {
+        state.notifiedCompletedIds.add(job.item_id);
+        anyNewlyCompleted = true;
+        if (!firstCompletedTitle) firstCompletedTitle = job.title || "Dosya";
+      }
+    }
+
+    return { anyNewlyCompleted, firstCompletedTitle };
+  }
+
+  async function fetchDownloadQueueOnce() {
+    try {
+      const data = await apiFetch("/api/remote/queue");
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      const summary = data.summary || {
+        active: 0,
+        queued: 0,
+        completed: 0,
+        error: 0,
+        cancelled: 0,
+        total: jobs.length,
+      };
+
+      const { anyNewlyCompleted, firstCompletedTitle } = syncQueueToArchiveItems(jobs);
+
+      state.downloadQueueJobs = jobs;
+      state.downloadQueueSummary = summary;
+
+      renderDownloadManager();
+      if (state.viewMode === "archive") {
+        renderArchiveList();
+      }
+
+      if (anyNewlyCompleted) {
+        await refreshLibraryDataSilently();
+        showToast(`"${firstCompletedTitle}" kütüphaneye eklendi.`, "success");
+      }
+
+      const hasPending = (summary.active || 0) + (summary.queued || 0) > 0;
+      if (hasPending) {
+        startDownloadQueuePolling();
+      } else {
+        stopDownloadQueuePolling();
+      }
+    } catch {
+      // Geçici bağlantı sorununda sessizce geç
+    }
+  }
+
+  function formatDownloadStatusLabel(status) {
+    const isEn = state.settings.language === "en";
+    switch (status) {
+      case "downloading":
+        return isEn ? "Downloading" : "İndiriliyor";
+      case "queued":
+        return t("archiveQueued");
+      case "completed":
+        return isEn ? "Completed" : "Tamamlandı";
+      case "error":
+        return isEn ? "Error" : "Hata";
+      case "cancelled":
+        return t("archiveCancel");
+      default:
+        return isEn ? "Ready" : "Hazır";
+    }
+  }
+
+  function renderDownloadManager() {
+    const s = state.downloadQueueSummary || {};
+    const activeCount = Number(s.active) || 0;
+    const queuedCount = Number(s.queued) || 0;
+    const totalCount = Number(s.total) || 0;
+    const runningTotal = activeCount + queuedCount;
+
+    // Üst çubuk rozeti: aktif/kayıtlı indirme varken görünür
+    el.downloadsToggleBtn.classList.toggle("hidden", totalCount === 0);
+    el.downloadsToggleBtn.classList.toggle("is-active", runningTotal > 0);
+    el.downloadsBadgeCount.textContent = runningTotal > 0 ? String(runningTotal) : String(totalCount);
+
+    // Arşiv içi buton sayacı
+    el.archiveDownloadsCount.classList.toggle("hidden", totalCount === 0);
+    el.archiveDownloadsCount.textContent = runningTotal > 0 ? String(runningTotal) : String(totalCount);
+
+    const summaryParts = [];
+    if (activeCount > 0) summaryParts.push(`${activeCount} indiriliyor`);
+    if (queuedCount > 0) summaryParts.push(`${queuedCount} sırada`);
+    if ((s.completed || 0) > 0) summaryParts.push(`${s.completed} tamamlandı`);
+    if ((s.error || 0) > 0) summaryParts.push(`${s.error} hata`);
+    el.downloadManagerSummary.textContent = summaryParts.join(" · ") || "Kuyruk boş";
+
+    const hasFinished = state.downloadQueueJobs.some(
+      (j) => j.status !== "downloading" && j.status !== "queued"
+    );
+    el.clearFinishedDownloadsBtn.disabled = !hasFinished;
+
+    if (!state.downloadManagerOpen) return;
+
+    el.downloadManagerList.innerHTML = "";
+    if (state.downloadQueueJobs.length === 0) {
+      el.downloadManagerEmpty.classList.remove("hidden");
+      return;
+    }
+
+    el.downloadManagerEmpty.classList.add("hidden");
+    const fragment = document.createDocumentFragment();
+
+    for (const job of state.downloadQueueJobs) {
+      const card = document.createElement("div");
+      card.className = "dm-item";
+
+      const top = document.createElement("div");
+      top.className = "dm-item-top";
+
+      const title = document.createElement("span");
+      title.className = "dm-item-title";
+      title.textContent = job.title || job.item_id;
+
+      const pill = document.createElement("span");
+      pill.className = `dm-status-pill is-${job.status || "idle"}`;
+      pill.textContent =
+        job.status === "downloading" && Number(job.progress_pct) > 0
+          ? `%${Number(job.progress_pct)}`
+          : formatDownloadStatusLabel(job.status);
+
+      top.appendChild(title);
+      top.appendChild(pill);
+      card.appendChild(top);
+
+      if (job.status === "downloading" || job.status === "queued") {
+        const bar = document.createElement("div");
+        bar.className = "dm-progress-bar";
+        const fill = document.createElement("div");
+        fill.className = "dm-progress-fill";
+        fill.style.width = `${Math.max(0, Math.min(100, Number(job.progress_pct) || 0))}%`;
+        bar.appendChild(fill);
+        card.appendChild(bar);
+      }
+
+      const footer = document.createElement("div");
+      footer.className = "dm-item-footer";
+
+      const msg = document.createElement("span");
+      msg.className = `dm-item-msg${job.status === "error" ? " is-error" : ""}`;
+      msg.textContent = job.message || formatDownloadStatusLabel(job.status);
+      footer.appendChild(msg);
+
+      const actions = document.createElement("div");
+      actions.className = "dm-item-actions";
+
+      if (job.status === "downloading" || job.status === "queued") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-ghost btn-sm";
+        cancelBtn.textContent = job.status === "downloading" ? "Durdur" : "İptal";
+        cancelBtn.addEventListener("click", () => cancelDownloadItem(job.item_id));
+        actions.appendChild(cancelBtn);
+      } else if (job.status === "error" || job.status === "cancelled") {
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "btn btn-secondary btn-sm";
+        retryBtn.textContent = "Tekrar Dene";
+        retryBtn.addEventListener("click", () => retryDownloadItem(job.item_id));
+        actions.appendChild(retryBtn);
+      } else if (job.status === "completed") {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "btn btn-secondary btn-sm";
+        openBtn.textContent = "Aç";
+        openBtn.addEventListener("click", async () => {
+          let targetId = job.comic_id;
+          if (!targetId) {
+            await refreshLibraryDataSilently();
+            const found = state.comics.find(
+              (c) => String(c.title || "").toLowerCase() === String(job.title || "").toLowerCase()
+            );
+            targetId = found ? found.id : null;
+          }
+          if (targetId) {
+            setDownloadManagerOpen(false);
+            openComicReader(targetId);
+          }
+        });
+        actions.appendChild(openBtn);
+      }
+
+      footer.appendChild(actions);
+      card.appendChild(footer);
+      fragment.appendChild(card);
+    }
+
+    el.downloadManagerList.appendChild(fragment);
+  }
+
+  async function cancelDownloadItem(itemId) {
+    try {
+      await apiFetch(`/api/remote/cancel/${encodeURIComponent(itemId)}`, { method: "POST" });
+      await fetchDownloadQueueOnce();
+    } catch (err) {
+      showToast(err.message || "İndirme durdurulamadı.", "error");
+    }
+  }
+
+  async function retryDownloadItem(itemId) {
+    try {
+      state.notifiedCompletedIds.delete(itemId);
+      await apiFetch(`/api/remote/retry/${encodeURIComponent(itemId)}`, { method: "POST" });
+      await fetchDownloadQueueOnce();
+      startDownloadQueuePolling();
+    } catch (err) {
+      showToast(err.message || "İndirme yeniden başlatılamadı.", "error");
+    }
+  }
+
+  async function clearFinishedDownloads() {
+    try {
+      const data = await apiFetch("/api/remote/queue/clear", { method: "POST" });
+      state.downloadQueueJobs = Array.isArray(data.jobs) ? data.jobs : [];
+      state.downloadQueueSummary = data.summary || state.downloadQueueSummary;
+      renderDownloadManager();
+      if (state.viewMode === "archive") renderArchiveList();
+    } catch (err) {
+      showToast(err.message || "Tamamlanan kayıtlar temizlenemedi.", "error");
+    }
+  }
+
+  async function loadArchiveCatalog(refresh = false) {
+    el.archiveError.classList.add("hidden");
+    el.archiveEmpty.classList.add("hidden");
+    el.archiveList.innerHTML = "";
+    el.archiveLoading.classList.remove("hidden");
+
+    try {
+      const data = await apiFetch(`/api/remote/catalog?refresh=${refresh ? "true" : "false"}`);
+      state.archiveItems = Array.isArray(data.items) ? data.items : [];
+      state.archiveSourceLabel = data.source_label || "Yerel Katalog";
+      state.archiveLoaded = true;
+
+      for (const item of state.archiveItems) {
+        if (item.downloaded) {
+          state.notifiedCompletedIds.add(item.id);
+        }
+      }
+
+      renderArchiveList();
+      await fetchDownloadQueueOnce();
+    } catch (err) {
+      state.archiveLoaded = false;
+      el.archiveError.textContent = err.message || "Arşiv listesi alınamadı.";
+      el.archiveError.classList.remove("hidden");
+      el.archiveSourceMeta.textContent = "";
+    } finally {
+      el.archiveLoading.classList.add("hidden");
+    }
+  }
+
+  function createArchiveItemRow(item) {
+    const row = document.createElement("article");
+    const isDownloaded = Boolean(item.downloaded);
+    const isDownloading = item.download_status === "downloading";
+    const isQueued = item.download_status === "queued";
+    const isError = !isDownloaded && item.download_status === "error";
+    const isCancelled = !isDownloaded && item.download_status === "cancelled";
+
+    row.className = "archive-row";
+    if (isDownloaded) row.classList.add("is-downloaded");
+    if (isError) row.classList.add("is-error");
+
+    const main = document.createElement("div");
+    main.className = "archive-row-main";
+
+    const title = document.createElement("h3");
+    title.className = "archive-row-title";
+    title.textContent = item.title;
+    main.appendChild(title);
+
+    const meta = document.createElement("div");
+    meta.className = "archive-row-meta";
+
+    if (item.issue_label) {
+      const issueBadge = document.createElement("span");
+      issueBadge.className = "archive-badge is-format";
+      issueBadge.textContent = item.issue_label;
+      meta.appendChild(issueBadge);
+    }
+
+    const catBadge = document.createElement("span");
+    catBadge.className = "archive-badge";
+    catBadge.textContent = item.category || "Bağımsız";
+    meta.appendChild(catBadge);
+
+    const fmtBadge = document.createElement("span");
+    fmtBadge.className = "archive-badge is-format";
+    fmtBadge.textContent = item.format || "CBZ";
+    meta.appendChild(fmtBadge);
+
+    if (item.is_template) {
+      const tplBadge = document.createElement("span");
+      tplBadge.className = "archive-badge is-template";
+      tplBadge.textContent = "Örnek Şablon";
+      meta.appendChild(tplBadge);
+    }
+
+    if (item.size) {
+      const sizeLabel = document.createElement("span");
+      sizeLabel.className = "archive-size-label";
+      sizeLabel.textContent = item.size;
+      meta.appendChild(sizeLabel);
+    }
+
+    if (item.remote_folder) {
+      const folderLabel = document.createElement("span");
+      folderLabel.className = "archive-row-folder";
+      folderLabel.title = item.remote_folder;
+      folderLabel.textContent = item.remote_folder;
+      meta.appendChild(folderLabel);
+    }
+
+    main.appendChild(meta);
+
+    if (isDownloading || isQueued) {
+      const pct = Math.max(0, Math.min(100, Number(item.progress_pct) || 0));
+      const progWrap = document.createElement("div");
+      progWrap.className = "archive-progress-wrap";
+
+      const progBar = document.createElement("div");
+      progBar.className = "archive-progress-bar";
+      const progFill = document.createElement("div");
+      progFill.className = "archive-progress-fill";
+      progFill.style.width = `${pct}%`;
+      progBar.appendChild(progFill);
+
+      const statusTxt = document.createElement("span");
+      statusTxt.className = "archive-status-text";
+      statusTxt.textContent = isQueued
+        ? "Sırada bekliyor..."
+        : item.download_message || (pct > 0 ? `İndiriliyor... (%${pct})` : "İndiriliyor...");
+
+      progWrap.appendChild(progBar);
+      progWrap.appendChild(statusTxt);
+      main.appendChild(progWrap);
+    } else if ((isError || isCancelled) && item.download_message) {
+      const errTxt = document.createElement("span");
+      errTxt.className = `archive-status-text${isError ? " is-error" : ""}`;
+      errTxt.textContent = item.download_message;
+      main.appendChild(errTxt);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "archive-row-actions";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm archive-action-btn";
+
+    if (isDownloaded) {
+      btn.classList.add("btn-secondary", "is-downloaded");
+      btn.textContent = t("archiveInLibrary");
+      btn.addEventListener("click", async () => {
+        let targetComicId = item.comic_id;
+        if (!targetComicId) {
+          await refreshLibraryDataSilently();
+          const matched = state.comics.find(
+            (c) =>
+              String(c.filename || "").toLowerCase() === String(item.filename || "").toLowerCase()
+          );
+          targetComicId = matched ? matched.id : null;
+        }
+        if (targetComicId) {
+          openComicReader(targetComicId);
+        } else {
+          state.viewMode = "series";
+          renderLibrary();
+        }
+      });
+      actions.appendChild(btn);
+    } else if (isDownloading) {
+      const pct = Math.max(0, Math.min(100, Number(item.progress_pct) || 0));
+      btn.classList.add("btn-secondary");
+      btn.disabled = true;
+      btn.textContent = pct > 0 ? `${t("archiveDownloading")} (${pct}%)` : t("archiveDownloading");
+      actions.appendChild(btn);
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-ghost btn-sm";
+      cancelBtn.textContent = t("archiveStop");
+      cancelBtn.addEventListener("click", () => cancelDownloadItem(item.id));
+      actions.appendChild(cancelBtn);
+    } else if (isQueued) {
+      btn.classList.add("btn-secondary");
+      btn.disabled = true;
+      btn.textContent = t("archiveQueued");
+      actions.appendChild(btn);
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-ghost btn-sm";
+      cancelBtn.textContent = t("archiveCancel");
+      cancelBtn.addEventListener("click", () => cancelDownloadItem(item.id));
+      actions.appendChild(cancelBtn);
+    } else if (isError || isCancelled) {
+      btn.classList.add("btn-secondary");
+      btn.textContent = t("archiveRetry");
+      btn.addEventListener("click", () => retryDownloadItem(item.id));
+      actions.appendChild(btn);
+    } else {
+      btn.classList.add("btn-primary");
+      btn.textContent = t("archiveDownload");
+      btn.addEventListener("click", () => startArchiveDownload(item.id));
+      actions.appendChild(btn);
+    }
+
+    row.appendChild(main);
+    row.appendChild(actions);
+    return row;
+  }
+
+  function renderArchiveList() {
+    el.archiveCategoryButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.archiveCategory === state.archiveCategory);
+    });
+    el.archiveGroupModeButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.archiveGroupMode === state.archiveGroupMode);
+    });
+
+    const hasFolder = Boolean(state.settings.library_path);
+    el.archiveNoFolderNotice.classList.toggle("hidden", hasFolder);
+
+    const totalCount = state.archiveItems.length;
+    const downloadedCount = state.archiveItems.filter((x) => x.downloaded).length;
+    el.archiveSourceMeta.textContent = state.archiveSourceLabel
+      ? `${state.archiveSourceLabel} · ${totalCount} kayıt${downloadedCount > 0 ? ` · ${downloadedCount} kütüphanede` : ""}`
+      : `${totalCount} kayıt`;
+
+    const query = state.archiveSearch.trim().toLowerCase();
+    const filtered = state.archiveItems.filter((item) => {
+      if (state.archiveCategory !== "all" && item.category !== state.archiveCategory) {
+        return false;
+      }
+      if (!query) return true;
+      const haystack = `${item.title || ""} ${item.series_title || ""} ${item.category || ""} ${item.format || ""} ${item.remote_folder || ""}`.toLowerCase();
+      return haystack.includes(query);
+    });
+
+    el.archiveList.innerHTML = "";
+
+    if (filtered.length === 0) {
+      el.archiveEmptyDesc.textContent =
+        state.archiveItems.length === 0
+          ? "Katalogda henüz kayıt bulunmuyor. Kaynak Ayarla bölümünden bir JSON katalog URL'si veya MEGA linki ekleyebilirsin."
+          : "Seçili filtre veya arama terimiyle eşleşen kayıt bulunamadı.";
+      el.archiveEmpty.classList.remove("hidden");
+      return;
+    }
+
+    el.archiveEmpty.classList.add("hidden");
+    const fragment = document.createDocumentFragment();
+
+    if (state.archiveGroupMode === "flat") {
+      for (const item of filtered) {
+        fragment.appendChild(createArchiveItemRow(item));
+      }
+      el.archiveList.appendChild(fragment);
+      return;
+    }
+
+    // Serilere Göre grupla
+    const groupsMap = new Map();
+    for (const item of filtered) {
+      const key = item.series_key || String(item.series_title || item.title || "").toLowerCase();
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, []);
+      }
+      groupsMap.get(key).push(item);
+    }
+
+    const groups = Array.from(groupsMap.entries()).map(([key, items]) => {
+      items.sort(archiveIssueSort);
+      const first = items[0];
+      const formats = Array.from(new Set(items.map((x) => x.format).filter(Boolean))).sort();
+      const nonIndie = items.map((x) => x.category).filter((c) => c && c !== "Bağımsız");
+      const category = nonIndie[0] || first.category || "Bağımsız";
+      const downloadedInGroup = items.filter((x) => x.downloaded).length;
+      const batchableIds = items
+        .filter(
+          (x) =>
+            !x.downloaded &&
+            !x.is_template &&
+            x.download_status !== "downloading" &&
+            x.download_status !== "queued"
+        )
+        .map((x) => x.id);
+
+      return {
+        key,
+        title: first.series_title || first.title,
+        category,
+        format: formats.join("/") || "CBZ",
+        items,
+        downloadedInGroup,
+        batchableIds,
+      };
+    });
+
+    groups.sort((a, b) => a.title.localeCompare(b.title, "tr", { numeric: true }));
+
+    for (const group of groups) {
+      const card = document.createElement("section");
+      card.className = "archive-series-card";
+      if (state.archiveCollapsedSeries.has(group.key)) {
+        card.classList.add("collapsed");
+      }
+
+      const header = document.createElement("div");
+      header.className = "archive-series-header";
+
+      const left = document.createElement("div");
+      left.className = "archive-series-left";
+      left.innerHTML =
+        '<svg class="archive-series-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>';
+
+      const info = document.createElement("div");
+      info.className = "archive-series-info";
+
+      const title = document.createElement("h3");
+      title.className = "archive-series-title";
+      title.textContent = group.title;
+      info.appendChild(title);
+
+      const meta = document.createElement("div");
+      meta.className = "archive-row-meta";
+
+      const catBadge = document.createElement("span");
+      catBadge.className = "archive-badge";
+      catBadge.textContent = group.category;
+      meta.appendChild(catBadge);
+
+      const fmtBadge = document.createElement("span");
+      fmtBadge.className = "archive-badge is-format";
+      fmtBadge.textContent = group.format;
+      meta.appendChild(fmtBadge);
+
+      const countLabel = document.createElement("span");
+      countLabel.className = "archive-size-label";
+      countLabel.textContent =
+        group.downloadedInGroup > 0
+          ? `${group.items.length} cilt · ${group.downloadedInGroup} kütüphanede`
+          : `${group.items.length} cilt`;
+      meta.appendChild(countLabel);
+
+      info.appendChild(meta);
+      left.appendChild(info);
+
+      const actions = document.createElement("div");
+      actions.className = "archive-series-actions";
+
+      if (group.batchableIds.length > 0 && group.items.length > 1) {
+        const batchBtn = document.createElement("button");
+        batchBtn.type = "button";
+        batchBtn.className = "btn btn-primary btn-sm";
+        batchBtn.textContent = t("archiveDownloadAll", { count: group.batchableIds.length });
+        batchBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          startBatchArchiveDownload(group.batchableIds, group.title);
+        });
+        actions.appendChild(batchBtn);
+      } else if (group.downloadedInGroup === group.items.length) {
+        const doneBadge = document.createElement("span");
+        doneBadge.className = "archive-badge is-format";
+        doneBadge.textContent = "Tümü Kütüphanede";
+        actions.appendChild(doneBadge);
+      }
+
+      header.appendChild(left);
+      header.appendChild(actions);
+      header.addEventListener("click", () => {
+        if (state.archiveCollapsedSeries.has(group.key)) {
+          state.archiveCollapsedSeries.delete(group.key);
+          card.classList.remove("collapsed");
+        } else {
+          state.archiveCollapsedSeries.add(group.key);
+          card.classList.add("collapsed");
+        }
+      });
+
+      const itemsWrap = document.createElement("div");
+      itemsWrap.className = "archive-series-items";
+      for (const item of group.items) {
+        itemsWrap.appendChild(createArchiveItemRow(item));
+      }
+
+      card.appendChild(header);
+      card.appendChild(itemsWrap);
+      fragment.appendChild(card);
+    }
+
+    el.archiveList.appendChild(fragment);
+  }
+
+  async function startArchiveDownload(itemId) {
+    if (!state.settings.library_path) {
+      showToast("İndirme yapabilmek için önce bir kütüphane klasörü seçin.", "error");
+      openFolderModal();
+      return;
+    }
+
+    const item = state.archiveItems.find((x) => x.id === itemId);
+    if (!item) return;
+
+    try {
+      state.notifiedCompletedIds.delete(itemId);
+      const data = await apiFetch("/api/remote/download", {
+        method: "POST",
+        body: JSON.stringify({ item_id: itemId }),
+      });
+
+      if (data.already_exists) {
+        item.downloaded = true;
+        item.download_status = "completed";
+        item.progress_pct = 100;
+        item.comic_id = data.comic_id || item.comic_id;
+        item.download_message = "";
+        showToast(data.message || "Bu dosya kütüphanenizde zaten mevcut.", "info");
+        renderArchiveList();
+        return;
+      }
+
+      item.download_status = data.status || "queued";
+      item.progress_pct = Number(data.progress_pct) || 0;
+      item.download_message = data.message || "Sırada bekliyor...";
+      renderArchiveList();
+      await fetchDownloadQueueOnce();
+      startDownloadQueuePolling();
+    } catch (err) {
+      item.download_status = "error";
+      item.download_message = err.message || "İndirme başlatılamadı.";
+      showToast(item.download_message, "error");
+      renderArchiveList();
+    }
+  }
+
+  async function startBatchArchiveDownload(itemIds, seriesTitle) {
+    if (!state.settings.library_path) {
+      showToast("İndirme yapabilmek için önce bir kütüphane klasörü seçin.", "error");
+      openFolderModal();
+      return;
+    }
+    if (!Array.isArray(itemIds) || itemIds.length === 0) return;
+
+    try {
+      for (const cid of itemIds) {
+        state.notifiedCompletedIds.delete(cid);
+      }
+      const data = await apiFetch("/api/remote/download/batch", {
+        method: "POST",
+        body: JSON.stringify({ item_ids: itemIds }),
+      });
+      if (data.queued_count > 0) {
+        showToast(`"${seriesTitle}" serisinden ${data.queued_count} dosya sıraya eklendi.`, "success");
+        setDownloadManagerOpen(true);
+        startDownloadQueuePolling();
+      } else if (data.already_downloaded_count > 0) {
+        showToast("Bu serinin tüm dosyaları zaten kütüphanenizde mevcut.", "info");
+      } else {
+        showToast("Sıraya eklenecek uygun dosya bulunamadı.", "info");
+      }
+      await fetchDownloadQueueOnce();
+    } catch (err) {
+      showToast(err.message || "Toplu indirme başlatılamadı.", "error");
+    }
+  }
+
   // --- Ana Kütüphane Render ---
 
   function showEmptyState(title, descHtml, showFolderBtn = false) {
@@ -2153,6 +3321,7 @@
     el.showcaseView.classList.add("hidden");
     el.listSection.classList.add("hidden");
     el.readingOrdersSection.classList.add("hidden");
+    el.archiveSection.classList.add("hidden");
     el.libraryMain.classList.add("showcase-active");
     el.emptyTitle.textContent = title;
     el.emptyDesc.innerHTML = descHtml;
@@ -2169,29 +3338,44 @@
     el.viewModeButtons.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.viewMode === state.viewMode);
     });
-    el.categoryFilterButtons.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.categoryFilter === state.categoryFilter);
-    });
+    syncCategoryFilterActiveState();
+
+    // ARŞİV / İNDİRME SEKMESİ (kütüphane boş olsa veya klasör seçilmese bile açılabilir)
+    if (state.viewMode === "archive") {
+      clearAmbientTheme();
+      el.seriesHeader.classList.add("hidden");
+      el.libraryEmpty.classList.add("hidden");
+      el.showcaseView.classList.add("hidden");
+      el.listSection.classList.add("hidden");
+      el.readingOrdersSection.classList.add("hidden");
+      el.viewModeToggle.classList.remove("hidden");
+      el.categoryFilterToggle.classList.add("hidden");
+      el.layoutModeToggle.classList.add("hidden");
+      el.formatFilterSelect.classList.add("hidden");
+      el.sortSelect.classList.add("hidden");
+      el.libraryMain.classList.remove("showcase-active");
+      el.archiveSection.classList.remove("hidden");
+      if (!state.archiveLoaded) {
+        loadArchiveCatalog(false);
+      } else {
+        renderArchiveList();
+      }
+      return;
+    }
+
+    el.archiveSection.classList.add("hidden");
 
     if (!state.settings.library_path) {
       el.seriesHeader.classList.add("hidden");
       el.viewModeToggle.classList.remove("hidden");
-      showEmptyState(
-        "Çizgi Roman Klasörünüzü Seçin",
-        "Bilgisayarınızdaki <strong>.cbr</strong> ve <strong>.cbz</strong> dosyalarının bulunduğu klasörü seçtiğinizde kapaklar otomatik olarak çıkarılır.",
-        true
-      );
+      showEmptyState(t("emptyNoFolderTitle"), t("emptyNoFolderDesc"), true);
       return;
     }
 
     if (state.comics.length === 0) {
       el.seriesHeader.classList.add("hidden");
       el.viewModeToggle.classList.remove("hidden");
-      showEmptyState(
-        "Bu Klasörde Çizgi Roman Bulunamadı",
-        "Seçili klasörde veya alt klasörlerinde .cbr ya da .cbz uzantılı dosya görünmüyor.",
-        true
-      );
+      showEmptyState(t("emptyNoFilesTitle"), t("emptyNoFilesDesc"), true);
       return;
     }
 
@@ -2285,7 +3469,7 @@
       if (filteredSeries.length === 0) {
         const emptyMsg =
           state.categoryFilter !== "all" && !state.searchQuery.trim()
-            ? `<strong>${escapeHtml(state.categoryFilter)}</strong> kategorisinde çizgi roman bulunamadı.`
+            ? `<strong>${escapeHtml(getCategoryDisplayLabel(state.categoryFilter))}</strong> listesinde çizgi roman bulunamadı.`
             : `"${escapeHtml(state.searchQuery)}" için eşleşen seri veya çizgi roman yok.`;
         showEmptyState("Sonuç Bulunamadı", emptyMsg, false);
         return;
@@ -2332,7 +3516,7 @@
     if (filtered.length === 0) {
       const emptyMsg =
         state.categoryFilter !== "all" && !state.searchQuery.trim()
-          ? `<strong>${escapeHtml(state.categoryFilter)}</strong> kategorisinde çizgi roman bulunamadı.`
+          ? `<strong>${escapeHtml(getCategoryDisplayLabel(state.categoryFilter))}</strong> listesinde çizgi roman bulunamadı.`
           : `"${escapeHtml(state.searchQuery)}" için eşleşen çizgi roman yok.`;
       showEmptyState("Sonuç Bulunamadı", emptyMsg, false);
       return;
@@ -2405,6 +3589,7 @@
     el.aiPagePreview.src = url;
     el.aiPageContextCaption.textContent = `Sayfa ${idx + 1} / ${state.totalPages}`;
     updateNextIssueButton();
+    updateBookmarkUi();
   }
 
   function computePageDisplaySize(natW, natH, stageRect) {
@@ -2782,6 +3967,10 @@
     if (mode !== "single" && mode !== "vertical") return;
     if (state.readerMode === mode && state.readerOpen) return;
 
+    if (mode === "single" && state.autoScrollActive) {
+      stopAutoScroll();
+    }
+
     state.readerMode = mode;
     saveStoredPref("cizgi_reader_mode", mode);
     applyReaderModeUi();
@@ -2837,6 +4026,7 @@
       el.readerView.classList.remove("hidden");
       el.readerView.setAttribute("aria-hidden", "false");
       document.body.classList.add("reader-open");
+      resetReaderBarsState();
 
       el.aiError.classList.add("hidden");
       el.aiResultCard.classList.add("hidden");
@@ -2852,6 +4042,7 @@
         teardownVerticalStream();
         loadCurrentPage();
       }
+      loadBookmarks(details.id);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -2859,6 +4050,10 @@
 
   function isFullscreenActive() {
     return Boolean(document.fullscreenElement || state.desktopFullscreen);
+  }
+
+  function syncFullscreenBodyClass() {
+    document.body.classList.toggle("is-fullscreen", isFullscreenActive());
   }
 
   function exitFullscreenSafe() {
@@ -2871,29 +4066,36 @@
         Promise.resolve(api.exit_fullscreen())
           .then((fs) => {
             state.desktopFullscreen = Boolean(fs);
+            syncFullscreenBodyClass();
           })
           .catch(() => {
             state.desktopFullscreen = false;
+            syncFullscreenBodyClass();
           });
       } else if (typeof api.set_fullscreen === "function") {
         Promise.resolve(api.set_fullscreen(false))
           .then((fs) => {
             state.desktopFullscreen = Boolean(fs);
+            syncFullscreenBodyClass();
           })
           .catch(() => {
             state.desktopFullscreen = false;
+            syncFullscreenBodyClass();
           });
       } else if (state.desktopFullscreen && typeof api.toggle_fullscreen === "function") {
         Promise.resolve(api.toggle_fullscreen())
           .then(() => {
             state.desktopFullscreen = false;
+            syncFullscreenBodyClass();
           })
           .catch(() => {
             state.desktopFullscreen = false;
+            syncFullscreenBodyClass();
           });
       }
     } else {
       state.desktopFullscreen = false;
+      syncFullscreenBodyClass();
     }
   }
 
@@ -2903,6 +4105,7 @@
       Promise.resolve(api.toggle_fullscreen())
         .then((fs) => {
           state.desktopFullscreen = typeof fs === "boolean" ? fs : !state.desktopFullscreen;
+          syncFullscreenBodyClass();
           if (state.readerOpen) {
             setTimeout(applyFitAndZoom, 80);
           }
@@ -3085,6 +4288,7 @@
       document.body.classList.add("reader-open");
 
       await loadEpubChapter(state.epubChapterIndex, savedRatio);
+      loadBookmarks(data.id);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -3123,6 +4327,11 @@
 
   function closeReader() {
     exitFullscreenSafe();
+    resetReaderBarsState();
+    stopAutoScroll();
+    setMagnifierActive(false);
+    closeZoomPopover();
+    closeBookmarksPopover();
     closeVisualTranslateMode();
     hideSelectionTranslateBtn();
     closeTranslatePopover();
@@ -3130,6 +4339,7 @@
     el.pdfTextLayer.innerHTML = "";
     el.pdfTextLayer.classList.add("hidden");
     state.readerOpen = false;
+    state.currentBookmarks = [];
     state.activeReadingQueue = null;
     setAiDrawerOpen(false);
     el.readerView.classList.add("hidden");
@@ -3275,6 +4485,7 @@
 
     const zoomPct = Math.round(state.zoom * 100);
     el.zoomResetBtn.textContent = `${zoomPct}%`;
+    syncZoomPopoverUi(zoomPct);
 
     const stageRect = el.readerStage.getBoundingClientRect();
 
@@ -3308,13 +4519,395 @@
   }
 
   function adjustZoom(delta) {
-    state.zoom = Math.max(0.4, Math.min(3.0, Number((state.zoom + delta).toFixed(2))));
+    state.zoom = Math.max(0.25, Math.min(4.0, Number((state.zoom + delta).toFixed(2))));
     applyFitAndZoom();
   }
 
   function resetZoom() {
     state.zoom = 1;
     applyFitAndZoom();
+  }
+
+  function setZoomPercent(pct) {
+    const num = Number(pct);
+    if (!Number.isFinite(num)) return;
+    const clamped = Math.max(25, Math.min(400, Math.round(num)));
+    state.zoom = Number((clamped / 100).toFixed(2));
+    applyFitAndZoom();
+  }
+
+  function syncZoomPopoverUi(zoomPct) {
+    el.zoomSliderValue.textContent = `${zoomPct}%`;
+    el.zoomRangeSlider.value = String(Math.max(50, Math.min(300, zoomPct)));
+    if (document.activeElement !== el.zoomCustomInput) {
+      el.zoomCustomInput.value = String(zoomPct);
+    }
+    el.zoomPresetButtons.forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.zoomPreset) === zoomPct);
+    });
+  }
+
+  function closeZoomPopover() {
+    el.zoomPopover.classList.add("hidden");
+    syncReaderBarsVisibility();
+  }
+
+  function toggleZoomPopover() {
+    const willOpen = el.zoomPopover.classList.contains("hidden");
+    closeBookmarksPopover();
+    if (willOpen) {
+      syncZoomPopoverUi(Math.round(state.zoom * 100));
+      el.zoomPopover.classList.remove("hidden");
+      syncReaderBarsVisibility();
+    } else {
+      closeZoomPopover();
+    }
+  }
+
+  // --- Okuyucu Üst/Alt Bar Otomatik Gizleme (Auto-Hide) ---
+
+  const READER_EDGE_THRESHOLD = 60;
+  const READER_BAR_HIDE_DELAY = 450;
+  let topBarHideTimer = null;
+  let bottomBarHideTimer = null;
+
+  function isTopBarLockedVisible() {
+    return Boolean(
+      state.readerBarsPinned ||
+        state.readerHoverTop ||
+        state.aiDrawerOpen ||
+        state.visualTranslateOpen ||
+        !el.zoomPopover.classList.contains("hidden") ||
+        !el.bookmarksPopover.classList.contains("hidden") ||
+        !el.translatePopover.classList.contains("hidden")
+    );
+  }
+
+  function isBottomBarLockedVisible() {
+    return Boolean(
+      state.readerBarsPinned || state.readerHoverBottom || state.autoScrollActive
+    );
+  }
+
+  function showReaderTopBar() {
+    clearTimeout(topBarHideTimer);
+    topBarHideTimer = null;
+    el.readerView.classList.add("show-topbar");
+  }
+
+  function scheduleHideReaderTopBar() {
+    if (isTopBarLockedVisible()) {
+      showReaderTopBar();
+      return;
+    }
+    if (topBarHideTimer) return;
+    topBarHideTimer = setTimeout(() => {
+      topBarHideTimer = null;
+      if (!isTopBarLockedVisible()) {
+        el.readerView.classList.remove("show-topbar");
+      }
+    }, READER_BAR_HIDE_DELAY);
+  }
+
+  function showReaderBottomBar() {
+    clearTimeout(bottomBarHideTimer);
+    bottomBarHideTimer = null;
+    el.readerView.classList.add("show-bottombar");
+  }
+
+  function scheduleHideReaderBottomBar() {
+    if (isBottomBarLockedVisible()) {
+      showReaderBottomBar();
+      return;
+    }
+    if (bottomBarHideTimer) return;
+    bottomBarHideTimer = setTimeout(() => {
+      bottomBarHideTimer = null;
+      if (!isBottomBarLockedVisible()) {
+        el.readerView.classList.remove("show-bottombar");
+      }
+    }, READER_BAR_HIDE_DELAY);
+  }
+
+  function syncReaderBarsVisibility() {
+    if (!state.readerOpen) return;
+    el.readerView.classList.toggle("bars-pinned", state.readerBarsPinned);
+    if (isTopBarLockedVisible()) {
+      showReaderTopBar();
+    } else if (el.readerView.classList.contains("show-topbar")) {
+      scheduleHideReaderTopBar();
+    }
+    if (isBottomBarLockedVisible()) {
+      showReaderBottomBar();
+    } else if (el.readerView.classList.contains("show-bottombar")) {
+      scheduleHideReaderBottomBar();
+    }
+  }
+
+  function toggleReaderBarsPinned() {
+    if (!state.readerOpen) return;
+    state.readerBarsPinned = !state.readerBarsPinned;
+    clearTimeout(topBarHideTimer);
+    clearTimeout(bottomBarHideTimer);
+    topBarHideTimer = null;
+    bottomBarHideTimer = null;
+    el.readerView.classList.toggle("bars-pinned", state.readerBarsPinned);
+    if (state.readerBarsPinned) {
+      el.readerView.classList.add("show-topbar", "show-bottombar");
+    } else {
+      if (!isTopBarLockedVisible()) el.readerView.classList.remove("show-topbar");
+      if (!isBottomBarLockedVisible()) el.readerView.classList.remove("show-bottombar");
+    }
+  }
+
+  function resetReaderBarsState() {
+    clearTimeout(topBarHideTimer);
+    clearTimeout(bottomBarHideTimer);
+    topBarHideTimer = null;
+    bottomBarHideTimer = null;
+    state.readerBarsPinned = false;
+    state.readerHoverTop = false;
+    state.readerHoverBottom = false;
+    el.readerView.classList.remove("bars-pinned", "show-topbar", "show-bottombar");
+  }
+
+  // --- Otomatik Kaydırma (Dikey Akış) ---
+
+  let autoScrollRaf = null;
+  let autoScrollLastTs = 0;
+
+  function syncAutoScrollUi() {
+    el.autoScrollBtn.classList.toggle("is-active", state.autoScrollActive);
+    el.autoScrollBar.classList.toggle("hidden", !state.autoScrollActive);
+    el.autoScrollSpeedLabel.textContent = `${state.autoScrollSpeed} px/s`;
+    el.autoScrollPauseBtn.textContent = state.autoScrollPaused
+      ? t("autoScrollResume")
+      : t("autoScrollPause");
+    el.autoScrollPresetButtons.forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.scrollSpeed) === state.autoScrollSpeed);
+    });
+    syncReaderBarsVisibility();
+  }
+
+  function autoScrollTick(ts) {
+    if (!state.autoScrollActive || state.autoScrollPaused || !state.readerOpen) {
+      autoScrollRaf = null;
+      return;
+    }
+    if (!autoScrollLastTs) autoScrollLastTs = ts;
+    const dt = Math.min(0.1, (ts - autoScrollLastTs) / 1000);
+    autoScrollLastTs = ts;
+
+    const maxScroll = el.readerStage.scrollHeight - el.readerStage.clientHeight;
+    if (el.readerStage.scrollTop >= maxScroll - 2) {
+      state.autoScrollPaused = true;
+      syncAutoScrollUi();
+      autoScrollRaf = null;
+      return;
+    }
+
+    el.readerStage.scrollTop += state.autoScrollSpeed * dt;
+    autoScrollRaf = requestAnimationFrame(autoScrollTick);
+  }
+
+  function startAutoScroll() {
+    if (!state.readerOpen) return;
+    if (state.readerMode !== "vertical") {
+      setReaderMode("vertical");
+    }
+    state.autoScrollActive = true;
+    state.autoScrollPaused = false;
+    autoScrollLastTs = 0;
+    syncAutoScrollUi();
+    if (autoScrollRaf === null) {
+      autoScrollRaf = requestAnimationFrame(autoScrollTick);
+    }
+  }
+
+  function stopAutoScroll() {
+    state.autoScrollActive = false;
+    state.autoScrollPaused = false;
+    if (autoScrollRaf !== null) {
+      cancelAnimationFrame(autoScrollRaf);
+      autoScrollRaf = null;
+    }
+    autoScrollLastTs = 0;
+    syncAutoScrollUi();
+  }
+
+  function setAutoScrollSpeed(pxPerSec) {
+    state.autoScrollSpeed = Math.max(15, Math.min(360, Math.round(pxPerSec)));
+    syncAutoScrollUi();
+  }
+
+  // --- Büyüteç Aracı (Yuvarlak Mercek) ---
+
+  const MAGNIFIER_ZOOM = 2.2;
+  const MAGNIFIER_SIZE = 196;
+
+  function hideMagnifierLens() {
+    el.magnifierLens.classList.add("hidden");
+  }
+
+  function setMagnifierActive(enabled) {
+    state.magnifierActive = Boolean(enabled);
+    el.magnifierBtn.classList.toggle("is-active", state.magnifierActive);
+    el.readerStage.classList.toggle("magnifier-active", state.magnifierActive);
+    if (state.magnifierActive) {
+      closeVisualTranslateMode();
+    } else {
+      hideMagnifierLens();
+    }
+  }
+
+  function updateMagnifierAt(clientX, clientY, targetEl) {
+    if (!state.magnifierActive || !state.readerOpen) return;
+    const imgEl =
+      targetEl && targetEl.closest ? targetEl.closest(".page-image, .vertical-page-img") : null;
+    if (!imgEl || !imgEl.src || !imgEl.complete) {
+      hideMagnifierLens();
+      return;
+    }
+
+    const rect = imgEl.getBoundingClientRect();
+    if (
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      hideMagnifierLens();
+      return;
+    }
+
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+    const half = MAGNIFIER_SIZE / 2;
+    const bgW = rect.width * MAGNIFIER_ZOOM;
+    const bgH = rect.height * MAGNIFIER_ZOOM;
+    const bgX = -(relX * MAGNIFIER_ZOOM - half);
+    const bgY = -(relY * MAGNIFIER_ZOOM - half);
+
+    el.magnifierLens.style.left = `${Math.round(clientX - half)}px`;
+    el.magnifierLens.style.top = `${Math.round(clientY - half)}px`;
+    el.magnifierLens.style.backgroundImage = `url("${imgEl.src}")`;
+    el.magnifierLens.style.backgroundSize = `${bgW.toFixed(1)}px ${bgH.toFixed(1)}px`;
+    el.magnifierLens.style.backgroundPosition = `${bgX.toFixed(1)}px ${bgY.toFixed(1)}px`;
+    el.magnifierLens.classList.remove("hidden");
+  }
+
+  // --- Yer İmleri (Sayfa Kaydetme) ---
+
+  function closeBookmarksPopover() {
+    el.bookmarksPopover.classList.add("hidden");
+    syncReaderBarsVisibility();
+  }
+
+  function updateBookmarkUi() {
+    const bookmarks = state.currentBookmarks || [];
+    el.bookmarkCountBadge.textContent = String(bookmarks.length);
+    const isBookmarked = bookmarks.some((b) => Number(b.page) === state.currentPage);
+    el.bookmarkBtn.classList.toggle("is-bookmarked", isBookmarked);
+    el.bookmarkBtn.title = isBookmarked
+      ? t("bookmarkRemoveTitle")
+      : t("bookmarkAddTitle");
+
+    el.bookmarksList.innerHTML = "";
+    if (bookmarks.length === 0) {
+      el.bookmarksEmpty.classList.remove("hidden");
+      return;
+    }
+    el.bookmarksEmpty.classList.add("hidden");
+    const frag = document.createDocumentFragment();
+    for (const bm of bookmarks) {
+      const row = document.createElement("div");
+      row.className = `bookmark-item-row${Number(bm.page) === state.currentPage ? " current" : ""}`;
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = bm.label || `Sayfa ${Number(bm.page) + 1}`;
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "bookmark-item-del";
+      delBtn.title = "Yer imini sil";
+      delBtn.innerHTML =
+        '<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      delBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        if (!state.currentComic) return;
+        try {
+          const data = await apiFetch(
+            `/api/comics/${state.currentComic.id}/bookmarks/${Number(bm.page)}`,
+            { method: "DELETE" }
+          );
+          state.currentBookmarks = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+          updateBookmarkUi();
+        } catch (err) {
+          showToast(err.message || "Yer imi silinemedi.", "error");
+        }
+      });
+
+      row.appendChild(labelSpan);
+      row.appendChild(delBtn);
+      row.addEventListener("click", () => {
+        closeBookmarksPopover();
+        goToPage(Number(bm.page));
+      });
+      frag.appendChild(row);
+    }
+    el.bookmarksList.appendChild(frag);
+  }
+
+  async function loadBookmarks(comicId) {
+    state.currentBookmarks = [];
+    updateBookmarkUi();
+    if (!comicId) return;
+    try {
+      const data = await apiFetch(`/api/comics/${comicId}/bookmarks`);
+      state.currentBookmarks = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+      updateBookmarkUi();
+    } catch {
+      // Sessizce geç
+    }
+  }
+
+  async function toggleCurrentBookmark() {
+    if (state.epubOpen && state.epubBook) {
+      try {
+        const ch = state.epubChapterIndex;
+        const data = await apiFetch(`/api/comics/${state.epubBook.id}/bookmarks/toggle`, {
+          method: "POST",
+          body: JSON.stringify({ page: ch, label: `Bölüm ${ch + 1}` }),
+        });
+        state.currentBookmarks = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+        showToast(
+          data.bookmarked ? `Bölüm ${ch + 1} yer imlerine eklendi.` : `Bölüm ${ch + 1} yer imlerinden kaldırıldı.`,
+          "info"
+        );
+      } catch (err) {
+        showToast(err.message || "Yer imi kaydedilemedi.", "error");
+      }
+      return;
+    }
+
+    if (!state.readerOpen || !state.currentComic) return;
+    try {
+      const pg = state.currentPage;
+      const data = await apiFetch(`/api/comics/${state.currentComic.id}/bookmarks/toggle`, {
+        method: "POST",
+        body: JSON.stringify({ page: pg, label: `Sayfa ${pg + 1}` }),
+      });
+      state.currentBookmarks = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+      updateBookmarkUi();
+      showToast(
+        data.bookmarked ? `Sayfa ${pg + 1} yer imlerine eklendi.` : `Sayfa ${pg + 1} yer imlerinden kaldırıldı.`,
+        "info"
+      );
+    } catch (err) {
+      showToast(err.message || "Yer imi kaydedilemedi.", "error");
+    }
   }
 
   // --- Bağlamsal AI Çeviri Aracı (EPUB Metin + Çizgi Roman Görsel) ---
@@ -3326,6 +4919,7 @@
 
   function closeTranslatePopover() {
     el.translatePopover.classList.add("hidden");
+    syncReaderBarsVisibility();
   }
 
   function positionFloatingBox(boxEl, anchorRect) {
@@ -3541,6 +5135,7 @@
     el.startCropTranslateBtn.classList.add("btn-primary");
     el.startCropTranslateBtn.classList.remove("btn-secondary");
     el.visualTranslateHint.textContent = "Çevirmek istediğiniz yöntemi seçin:";
+    syncReaderBarsVisibility();
   }
 
   function openVisualTranslateBar() {
@@ -3550,6 +5145,7 @@
     el.cropSelectionBox.classList.add("hidden");
     el.visualTranslateHint.textContent = "Çevirmek istediğiniz yöntemi seçin:";
     el.visualTranslateBar.classList.remove("hidden");
+    syncReaderBarsVisibility();
   }
 
   function activateCropSelectionMode() {
@@ -3588,6 +5184,7 @@
     el.aiDrawer.classList.toggle("hidden", !open);
     document.body.classList.toggle("ai-drawer-open", open);
     el.aiMissingKeyNotice.classList.toggle("hidden", Boolean(state.settings.has_api_key));
+    syncReaderBarsVisibility();
     setTimeout(applyFitAndZoom, 50);
   }
 
@@ -3718,6 +5315,7 @@
     el.settingsApiKey.value = "";
     el.settingsLibraryPath.value = state.settings.library_path || "";
     el.settingsUnrarPath.value = state.settings.unrar_path || "";
+    el.settingsRemoteArchiveUrl.value = state.settings.remote_archive_url || "";
 
     const modelValue = state.settings.gemini_model || "gemini-3.5-flash-lite";
     if (!Array.from(el.settingsModel.options).some((opt) => opt.value === modelValue)) {
@@ -3757,6 +5355,14 @@
   // --- Olay Dinleyicileri ---
 
   function bindEvents() {
+    el.languageButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLang = btn.dataset.langSelect;
+        if (nextLang === state.settings.language) return;
+        applyLanguage(nextLang, { persist: true, notify: true });
+      });
+    });
+
     el.openFolderModalBtn.addEventListener("click", openFolderModal);
     el.emptySelectFolderBtn.addEventListener("click", openFolderModal);
     el.openGuideBtn.addEventListener("click", () =>
@@ -3766,6 +5372,7 @@
     el.aiOpenSettingsBtn.addEventListener("click", openSettingsModal);
 
     el.guideSkipBtn.addEventListener("click", () => closeGuideModal(true));
+    el.guideCloseBtn.addEventListener("click", () => closeGuideModal(true));
     el.guidePrevBtn.addEventListener("click", () => {
       if (state.guideStep > 0) {
         state.guideStep -= 1;
@@ -3871,6 +5478,39 @@
     });
 
     el.backFromSeriesBtn.addEventListener("click", closeSeriesView);
+
+    // Arşiv / İndirme olayları
+    el.archiveCategoryButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextCat = btn.dataset.archiveCategory;
+        if (nextCat === state.archiveCategory) return;
+        state.archiveCategory = nextCat;
+        renderArchiveList();
+      });
+    });
+    el.archiveSearchInput.addEventListener("input", (ev) => {
+      state.archiveSearch = ev.target.value;
+      renderArchiveList();
+    });
+    el.refreshArchiveBtn.addEventListener("click", () => loadArchiveCatalog(true));
+    el.archiveSettingsBtn.addEventListener("click", openSettingsModal);
+    el.archiveSelectFolderBtn.addEventListener("click", openFolderModal);
+    el.archiveGroupModeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.archiveGroupMode;
+        if (nextMode === state.archiveGroupMode) return;
+        state.archiveGroupMode = nextMode;
+        renderArchiveList();
+      });
+    });
+    el.downloadsToggleBtn.addEventListener("click", () =>
+      setDownloadManagerOpen(!state.downloadManagerOpen)
+    );
+    el.archiveOpenDownloadsBtn.addEventListener("click", () =>
+      setDownloadManagerOpen(!state.downloadManagerOpen)
+    );
+    el.closeDownloadManagerBtn.addEventListener("click", () => setDownloadManagerOpen(false));
+    el.clearFinishedDownloadsBtn.addEventListener("click", clearFinishedDownloads);
 
     // AI Okuma Sıraları olayları
     el.autoGenerateOrdersBtn.addEventListener("click", () => generateReadingOrders(""));
@@ -4038,9 +5678,179 @@
       { passive: true }
     );
 
+    el.openCustomListsBtn.addEventListener("click", openCustomListsModal);
+    el.createCustomListForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const name = el.customListNameInput.value.trim();
+      if (!name) return;
+      try {
+        const data = await apiFetch("/api/lists", {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        state.customLists = Array.isArray(data.lists) ? data.lists : [];
+        state.selectedCustomListId = data.list ? data.list.id : state.selectedCustomListId;
+        el.customListNameInput.value = "";
+        renderCustomCategoryPills();
+        renderCustomListsModal();
+        showToast(`"${name}" listesi oluşturuldu.`, "success");
+      } catch (err) {
+        showToast(err.message || "Liste oluşturulamadı.", "error");
+      }
+    });
+    el.customListItemSearch.addEventListener("input", (ev) => {
+      state.customListSearchQuery = ev.target.value;
+      renderCustomListsModal();
+    });
+
     el.zoomInBtn.addEventListener("click", () => adjustZoom(0.2));
     el.zoomOutBtn.addEventListener("click", () => adjustZoom(-0.2));
-    el.zoomResetBtn.addEventListener("click", resetZoom);
+    el.zoomResetBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleZoomPopover();
+    });
+    el.zoomPresetButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setZoomPercent(Number(btn.dataset.zoomPreset));
+      });
+    });
+    el.zoomRangeSlider.addEventListener("input", (ev) => {
+      setZoomPercent(Number(ev.target.value));
+    });
+    el.zoomCustomForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      setZoomPercent(Number(el.zoomCustomInput.value));
+      closeZoomPopover();
+    });
+
+    el.autoScrollBtn.addEventListener("click", () => {
+      if (state.autoScrollActive) {
+        stopAutoScroll();
+      } else {
+        startAutoScroll();
+      }
+    });
+    el.autoScrollPresetButtons.forEach((btn) => {
+      btn.addEventListener("click", () => setAutoScrollSpeed(Number(btn.dataset.scrollSpeed)));
+    });
+    el.autoScrollSlowerBtn.addEventListener("click", () =>
+      setAutoScrollSpeed(state.autoScrollSpeed - 15)
+    );
+    el.autoScrollFasterBtn.addEventListener("click", () =>
+      setAutoScrollSpeed(state.autoScrollSpeed + 15)
+    );
+    el.autoScrollPauseBtn.addEventListener("click", () => {
+      if (!state.autoScrollActive) return;
+      state.autoScrollPaused = !state.autoScrollPaused;
+      syncAutoScrollUi();
+      if (!state.autoScrollPaused && autoScrollRaf === null) {
+        autoScrollLastTs = 0;
+        autoScrollRaf = requestAnimationFrame(autoScrollTick);
+      }
+    });
+    el.autoScrollCloseBtn.addEventListener("click", stopAutoScroll);
+
+    el.magnifierBtn.addEventListener("click", () => {
+      setMagnifierActive(!state.magnifierActive);
+    });
+    el.readerStage.addEventListener("mousemove", (ev) => {
+      if (state.magnifierActive) {
+        updateMagnifierAt(ev.clientX, ev.clientY, ev.target);
+      }
+    });
+    el.readerStage.addEventListener("mouseleave", () => {
+      if (state.magnifierActive) hideMagnifierLens();
+    });
+
+    el.bookmarkBtn.addEventListener("click", toggleCurrentBookmark);
+    el.bookmarkListBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeZoomPopover();
+      el.bookmarksPopover.classList.toggle("hidden");
+      syncReaderBarsVisibility();
+    });
+
+    // Okuyucu üst/alt bar kenar yaklaşma ve sabitleme olayları
+    const readerTopbarEl = el.readerView.querySelector(".reader-topbar");
+    const readerBottombarEl = el.readerView.querySelector(".reader-bottombar");
+    if (readerTopbarEl) {
+      readerTopbarEl.addEventListener("mouseenter", () => {
+        state.readerHoverTop = true;
+        showReaderTopBar();
+      });
+      readerTopbarEl.addEventListener("mouseleave", () => {
+        state.readerHoverTop = false;
+        scheduleHideReaderTopBar();
+      });
+    }
+    if (readerBottombarEl) {
+      readerBottombarEl.addEventListener("mouseenter", () => {
+        state.readerHoverBottom = true;
+        showReaderBottomBar();
+      });
+      readerBottombarEl.addEventListener("mouseleave", () => {
+        state.readerHoverBottom = false;
+        scheduleHideReaderBottomBar();
+      });
+    }
+
+    el.readerView.addEventListener("mousemove", (ev) => {
+      if (!state.readerOpen) return;
+      const nearTop = ev.clientY <= READER_EDGE_THRESHOLD;
+      const nearBottom = ev.clientY >= window.innerHeight - READER_EDGE_THRESHOLD;
+
+      if (nearTop || isTopBarLockedVisible()) {
+        showReaderTopBar();
+      } else if (el.readerView.classList.contains("show-topbar")) {
+        scheduleHideReaderTopBar();
+      }
+
+      if (nearBottom || isBottomBarLockedVisible()) {
+        showReaderBottomBar();
+      } else if (el.readerView.classList.contains("show-bottombar")) {
+        scheduleHideReaderBottomBar();
+      }
+    });
+
+    el.readerStage.addEventListener("click", (ev) => {
+      if (!state.readerOpen || state.didPanMove || state.cropModeActive || state.magnifierActive) {
+        return;
+      }
+      if (
+        ev.target.closest(
+          "button, input, a, .visual-translate-bar, .auto-scroll-bar, .nav-floating, .zoom-popover, .bookmarks-popover"
+        )
+      ) {
+        return;
+      }
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && String(sel.toString() || "").trim()) return;
+
+      // Tek sayfa modunda sol/sağ %30 sayfa çevirme bölgelerini koru; orta bölge veya boş alan barları açar/kapatır
+      if (ev.target === el.pageImage) {
+        const rect = el.pageImage.getBoundingClientRect();
+        const relX = (ev.clientX - rect.left) / rect.width;
+        if (relX < 0.3 || relX > 0.7) return;
+      }
+      toggleReaderBarsPinned();
+    });
+
+    document.addEventListener("mousedown", (ev) => {
+      if (
+        !el.zoomPopover.classList.contains("hidden") &&
+        !el.zoomPopover.contains(ev.target) &&
+        !ev.target.closest("#zoomResetBtn")
+      ) {
+        closeZoomPopover();
+      }
+      if (
+        !el.bookmarksPopover.classList.contains("hidden") &&
+        !el.bookmarksPopover.contains(ev.target) &&
+        !ev.target.closest("#bookmarkListBtn")
+      ) {
+        closeBookmarksPopover();
+      }
+    });
 
     el.fullscreenBtn.addEventListener("click", () => {
       toggleFullscreen();
@@ -4117,7 +5927,7 @@
     });
 
     el.pageImage.addEventListener("click", (ev) => {
-      if (state.didPanMove || state.cropModeActive) return;
+      if (state.didPanMove || state.cropModeActive || state.magnifierActive) return;
       const rect = el.pageImage.getBoundingClientRect();
       const relX = (ev.clientX - rect.left) / rect.width;
       if (relX < 0.3) {
@@ -4142,6 +5952,7 @@
     });
 
     document.addEventListener("fullscreenchange", () => {
+      syncFullscreenBodyClass();
       if (state.readerOpen) applyFitAndZoom();
     });
 
@@ -4357,10 +6168,12 @@
     el.settingsForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const prevFolder = state.settings.library_path;
+      const prevRemoteUrl = state.settings.remote_archive_url || "";
       const payload = {
         library_path: el.settingsLibraryPath.value.trim(),
         gemini_model: el.settingsModel.value,
         unrar_path: el.settingsUnrarPath.value.trim(),
+        remote_archive_url: el.settingsRemoteArchiveUrl.value.trim(),
       };
       const newKey = el.settingsApiKey.value.trim();
       if (newKey) {
@@ -4377,8 +6190,17 @@
         updateStatusIndicators();
         closeModal(el.settingsModal);
         showToast("Ayarlar başarıyla kaydedildi.", "success");
+
+        const remoteChanged = payload.remote_archive_url !== prevRemoteUrl;
+        if (remoteChanged) {
+          state.archiveLoaded = false;
+        }
+
         if (payload.library_path !== prevFolder || payload.unrar_path) {
+          state.archiveLoaded = false;
           await loadLibrary(true);
+        } else if (state.viewMode === "archive" && remoteChanged) {
+          await loadArchiveCatalog(true);
         } else {
           if (state.layoutMode === "showcase") {
             syncShowcaseAmbient();
@@ -4399,7 +6221,7 @@
       });
     });
 
-    [el.folderModal, el.settingsModal, el.prereqModal].forEach((modal) => {
+    [el.folderModal, el.settingsModal, el.prereqModal, el.customListsModal].forEach((modal) => {
       modal.addEventListener("click", (ev) => {
         if (ev.target === modal) closeModal(modal);
       });
@@ -4410,7 +6232,29 @@
       const tag = (ev.target && ev.target.tagName) || "";
       const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
+      if (ev.key === "F11") {
+        ev.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
       if (ev.key === "Escape") {
+        if (!el.zoomPopover.classList.contains("hidden")) {
+          closeZoomPopover();
+          return;
+        }
+        if (!el.bookmarksPopover.classList.contains("hidden")) {
+          closeBookmarksPopover();
+          return;
+        }
+        if (state.magnifierActive) {
+          setMagnifierActive(false);
+          return;
+        }
+        if (state.autoScrollActive) {
+          stopAutoScroll();
+          return;
+        }
         if (!el.translatePopover.classList.contains("hidden")) {
           closeTranslatePopover();
           return;
@@ -4427,8 +6271,16 @@
           closeCategoryPopover();
           return;
         }
+        if (!el.customListsModal.classList.contains("hidden")) {
+          closeModal(el.customListsModal);
+          return;
+        }
         if (!el.guideModal.classList.contains("hidden")) {
           closeGuideModal(true);
+          return;
+        }
+        if (state.downloadManagerOpen) {
+          setDownloadManagerOpen(false);
           return;
         }
         if (!el.prereqModal.classList.contains("hidden")) {
@@ -4535,6 +6387,11 @@
             ev.preventDefault();
             setEpubTocOpen(!state.epubTocOpen);
             break;
+          case "b":
+          case "B":
+            ev.preventDefault();
+            toggleCurrentBookmark();
+            break;
           default:
             break;
         }
@@ -4624,6 +6481,16 @@
           ev.preventDefault();
           setAiDrawerOpen(!state.aiDrawerOpen);
           break;
+        case "b":
+        case "B":
+          ev.preventDefault();
+          toggleCurrentBookmark();
+          break;
+        case "h":
+        case "H":
+          ev.preventDefault();
+          toggleReaderBarsPinned();
+          break;
         default:
           break;
       }
@@ -4634,13 +6501,17 @@
 
   async function init() {
     bindEvents();
+    let statusLoaded = false;
     try {
       await loadStatus();
+      statusLoaded = true;
+      await loadCustomLists();
       await loadLibrary(false);
+      await fetchDownloadQueueOnce();
     } catch (err) {
       showToast(`Başlatma hatası: ${err.message}`, "error");
     }
-    if (!hasSeenTutorial()) {
+    if (statusLoaded && !hasSeenTutorial()) {
       openGuideModal({ showShortcuts: false, startStep: 0 });
     }
   }

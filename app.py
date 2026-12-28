@@ -72,6 +72,7 @@ class SettingsUpdateRequest(BaseModel):
     unrar_path: str | None = None
     remote_archive_url: str | None = None
     tutorial_seen: bool | None = None
+    language: str | None = None
 
 
 class RemoteDownloadRequest(BaseModel):
@@ -209,6 +210,7 @@ def update_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
         unrar_path=payload.unrar_path,
         remote_archive_url=payload.remote_archive_url,
         tutorial_seen=payload.tutorial_seen,
+        language=payload.language,
     )
 
     if payload.unrar_path is not None:

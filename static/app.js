@@ -19,6 +19,27 @@
     }
   }
 
+  function t(key, params) {
+    if (window.CizgiI18n && typeof window.CizgiI18n.t === "function") {
+      return window.CizgiI18n.t(key, params);
+    }
+    return key;
+  }
+
+  function trCat(cat) {
+    if (window.CizgiI18n && typeof window.CizgiI18n.translateCategory === "function") {
+      return window.CizgiI18n.translateCategory(cat);
+    }
+    return cat;
+  }
+
+  function getGuideSteps() {
+    if (window.CizgiI18n && typeof window.CizgiI18n.getGuideSteps === "function") {
+      return window.CizgiI18n.getGuideSteps();
+    }
+    return GUIDE_STEPS;
+  }
+
   const GUIDE_STEPS = [
     {
       kicker: "Adım 1 · Kütüphane",
@@ -64,6 +85,7 @@
       unrar_path: "",
       remote_archive_url: "",
       tutorial_seen: false,
+      language: "tr",
       has_api_key: false,
       api_key_source: "none",
       api_key_masked: "",
@@ -454,6 +476,7 @@
 
     // Ayarlar Modalı
     settingsModal: document.getElementById("settingsModal"),
+    languageButtons: Array.from(document.querySelectorAll("[data-lang-select]")),
     settingsForm: document.getElementById("settingsForm"),
     settingsApiStatus: document.getElementById("settingsApiStatus"),
     settingsApiKey: document.getElementById("settingsApiKey"),
@@ -819,13 +842,54 @@
     openModal(el.customListsModal);
   }
 
+  function applyLanguage(lang, { persist = false, notify = false } = {}) {
+    const norm = String(lang || "tr").trim().toLowerCase() === "en" ? "en" : "tr";
+    state.settings.language = norm;
+    if (window.CizgiI18n && typeof window.CizgiI18n.setLang === "function") {
+      window.CizgiI18n.setLang(norm);
+    }
+    el.languageButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.langSelect === norm);
+    });
+
+    updateStatusIndicators();
+    if (!el.guideModal.classList.contains("hidden")) {
+      renderGuideStep();
+    }
+    if (!el.customListsModal.classList.contains("hidden")) {
+      renderCustomListsModal();
+    }
+    renderDownloadManager();
+    if (state.readerOpen) {
+      syncAutoScrollUi();
+      updateBookmarkUi();
+    }
+    if (state.comics.length > 0 || state.viewMode === "archive" || !state.settings.library_path) {
+      renderLibrary();
+    }
+
+    if (notify) {
+      showToast(t("toastLanguageSaved"), "success");
+    }
+    if (persist) {
+      apiFetch("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ language: norm }),
+      }).catch(() => {});
+    }
+  }
+
   function hasSeenTutorial() {
     return Boolean(state.settings && state.settings.tutorial_seen);
   }
 
   function renderGuideStep() {
-    const step = GUIDE_STEPS[state.guideStep] || GUIDE_STEPS[0];
-    el.guideStepCounter.textContent = `Adım ${state.guideStep + 1} / ${GUIDE_STEPS.length}`;
+    const steps = getGuideSteps();
+    const step = steps[state.guideStep] || steps[0];
+    el.guideStepCounter.textContent = t("stepCounter", {
+      current: state.guideStep + 1,
+      total: steps.length,
+    });
     el.guideStepIcon.innerHTML = step.icon;
     el.guideStepKicker.textContent = step.kicker;
     el.guideStepTitle.textContent = step.title;
@@ -839,9 +903,9 @@
     });
 
     el.guidePrevBtn.disabled = state.guideStep === 0;
-    const isLast = state.guideStep === GUIDE_STEPS.length - 1;
-    el.guideNextBtn.textContent = isLast ? "Başla" : "İleri";
-    el.guideSkipBtn.textContent = state.guideShowShortcuts ? "Kapat" : "Atla";
+    const isLast = state.guideStep === steps.length - 1;
+    el.guideNextBtn.textContent = isLast ? t("start") : t("nextStep");
+    el.guideSkipBtn.textContent = state.guideShowShortcuts ? t("close") : t("skip");
     el.guideShortcuts.classList.toggle("hidden", !state.guideShowShortcuts);
   }
 
@@ -874,7 +938,7 @@
       ? "Bağlantı aktif"
       : "Bağlantı anahtarı tanımlı değil";
 
-    el.currentFolderLabel.textContent = state.settings.library_path || "Klasör seç";
+    el.currentFolderLabel.textContent = state.settings.library_path || t("folderSelect");
     el.aiMissingKeyNotice.classList.toggle("hidden", Boolean(state.settings.has_api_key));
 
     const needsUnrar =
@@ -895,7 +959,7 @@
     const data = await apiFetch("/api/status");
     state.settings = data.settings;
     state.tools = data.tools;
-    updateStatusIndicators();
+    applyLanguage(state.settings.language || "tr", { persist: false });
   }
 
   // --- Kütüphane Verisi & Filtreleme ---
@@ -1702,15 +1766,23 @@
     el.showcaseFormatBadge.classList.toggle("is-epub", fmtText === "EPUB");
 
     if (active.category) {
-      el.showcaseCategoryText.textContent = active.category;
+      el.showcaseCategoryText.textContent = trCat(active.category);
       el.showcaseCategoryBadge.classList.remove("is-unset");
     } else {
-      el.showcaseCategoryText.textContent = "Kategori +";
+      el.showcaseCategoryText.textContent = state.settings.language === "en" ? "Category +" : "Kategori +";
       el.showcaseCategoryBadge.classList.add("is-unset");
     }
 
     el.showcaseSubtitle.textContent = active.subtitle;
-    el.showcaseActionBtn.textContent = active.actionLabel;
+    const translatedAction =
+      active.actionLabel === "Seriyi Aç"
+        ? t("openSeries")
+        : active.actionLabel === "Devam Et"
+          ? t("continueReading")
+          : active.actionLabel === "Oku"
+            ? t("readNow")
+            : active.actionLabel;
+    el.showcaseActionBtn.textContent = translatedAction;
     el.showcaseCounter.textContent = `${activeIdx + 1} / ${items.length}`;
 
     if (active.progressPct > 0) {
@@ -2620,19 +2692,20 @@
   }
 
   function formatDownloadStatusLabel(status) {
+    const isEn = state.settings.language === "en";
     switch (status) {
       case "downloading":
-        return "İndiriliyor";
+        return isEn ? "Downloading" : "İndiriliyor";
       case "queued":
-        return "Sırada";
+        return t("archiveQueued");
       case "completed":
-        return "Tamamlandı";
+        return isEn ? "Completed" : "Tamamlandı";
       case "error":
-        return "Hata";
+        return isEn ? "Error" : "Hata";
       case "cancelled":
-        return "İptal";
+        return t("archiveCancel");
       default:
-        return "Hazır";
+        return isEn ? "Ready" : "Hazır";
     }
   }
 
@@ -2925,7 +2998,7 @@
 
     if (isDownloaded) {
       btn.classList.add("btn-secondary", "is-downloaded");
-      btn.textContent = "Kütüphanede";
+      btn.textContent = t("archiveInLibrary");
       btn.addEventListener("click", async () => {
         let targetComicId = item.comic_id;
         if (!targetComicId) {
@@ -2948,35 +3021,35 @@
       const pct = Math.max(0, Math.min(100, Number(item.progress_pct) || 0));
       btn.classList.add("btn-secondary");
       btn.disabled = true;
-      btn.textContent = pct > 0 ? `İndiriliyor... (%${pct})` : "İndiriliyor...";
+      btn.textContent = pct > 0 ? `${t("archiveDownloading")} (${pct}%)` : t("archiveDownloading");
       actions.appendChild(btn);
 
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
       cancelBtn.className = "btn btn-ghost btn-sm";
-      cancelBtn.textContent = "Durdur";
+      cancelBtn.textContent = t("archiveStop");
       cancelBtn.addEventListener("click", () => cancelDownloadItem(item.id));
       actions.appendChild(cancelBtn);
     } else if (isQueued) {
       btn.classList.add("btn-secondary");
       btn.disabled = true;
-      btn.textContent = "Sırada";
+      btn.textContent = t("archiveQueued");
       actions.appendChild(btn);
 
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
       cancelBtn.className = "btn btn-ghost btn-sm";
-      cancelBtn.textContent = "İptal";
+      cancelBtn.textContent = t("archiveCancel");
       cancelBtn.addEventListener("click", () => cancelDownloadItem(item.id));
       actions.appendChild(cancelBtn);
     } else if (isError || isCancelled) {
       btn.classList.add("btn-secondary");
-      btn.textContent = "Tekrar Dene";
+      btn.textContent = t("archiveRetry");
       btn.addEventListener("click", () => retryDownloadItem(item.id));
       actions.appendChild(btn);
     } else {
       btn.classList.add("btn-primary");
-      btn.textContent = "İndir";
+      btn.textContent = t("archiveDownload");
       btn.addEventListener("click", () => startArchiveDownload(item.id));
       actions.appendChild(btn);
     }
@@ -3129,7 +3202,7 @@
         const batchBtn = document.createElement("button");
         batchBtn.type = "button";
         batchBtn.className = "btn btn-primary btn-sm";
-        batchBtn.textContent = `Tümünü İndir (${group.batchableIds.length})`;
+        batchBtn.textContent = t("archiveDownloadAll", { count: group.batchableIds.length });
         batchBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           startBatchArchiveDownload(group.batchableIds, group.title);
@@ -3295,22 +3368,14 @@
     if (!state.settings.library_path) {
       el.seriesHeader.classList.add("hidden");
       el.viewModeToggle.classList.remove("hidden");
-      showEmptyState(
-        "Çizgi Roman Klasörünüzü Seçin",
-        "Bilgisayarınızdaki <strong>.cbr</strong> ve <strong>.cbz</strong> dosyalarının bulunduğu klasörü seçtiğinizde kapaklar otomatik olarak çıkarılır.",
-        true
-      );
+      showEmptyState(t("emptyNoFolderTitle"), t("emptyNoFolderDesc"), true);
       return;
     }
 
     if (state.comics.length === 0) {
       el.seriesHeader.classList.add("hidden");
       el.viewModeToggle.classList.remove("hidden");
-      showEmptyState(
-        "Bu Klasörde Çizgi Roman Bulunamadı",
-        "Seçili klasörde veya alt klasörlerinde .cbr ya da .cbz uzantılı dosya görünmüyor.",
-        true
-      );
+      showEmptyState(t("emptyNoFilesTitle"), t("emptyNoFilesDesc"), true);
       return;
     }
 
@@ -4615,7 +4680,9 @@
     el.autoScrollBtn.classList.toggle("is-active", state.autoScrollActive);
     el.autoScrollBar.classList.toggle("hidden", !state.autoScrollActive);
     el.autoScrollSpeedLabel.textContent = `${state.autoScrollSpeed} px/s`;
-    el.autoScrollPauseBtn.textContent = state.autoScrollPaused ? "Devam" : "Duraklat";
+    el.autoScrollPauseBtn.textContent = state.autoScrollPaused
+      ? t("autoScrollResume")
+      : t("autoScrollPause");
     el.autoScrollPresetButtons.forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.scrollSpeed) === state.autoScrollSpeed);
     });
@@ -4744,8 +4811,8 @@
     const isBookmarked = bookmarks.some((b) => Number(b.page) === state.currentPage);
     el.bookmarkBtn.classList.toggle("is-bookmarked", isBookmarked);
     el.bookmarkBtn.title = isBookmarked
-      ? "Yer iminden kaldır (B)"
-      : "Sayfayı yer imine ekle (B)";
+      ? t("bookmarkRemoveTitle")
+      : t("bookmarkAddTitle");
 
     el.bookmarksList.innerHTML = "";
     if (bookmarks.length === 0) {
@@ -5288,6 +5355,14 @@
   // --- Olay Dinleyicileri ---
 
   function bindEvents() {
+    el.languageButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLang = btn.dataset.langSelect;
+        if (nextLang === state.settings.language) return;
+        applyLanguage(nextLang, { persist: true, notify: true });
+      });
+    });
+
     el.openFolderModalBtn.addEventListener("click", openFolderModal);
     el.emptySelectFolderBtn.addEventListener("click", openFolderModal);
     el.openGuideBtn.addEventListener("click", () =>

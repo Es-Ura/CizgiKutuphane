@@ -117,6 +117,12 @@ class ConfigService:
             raw = self._load_raw_config()
             return bool(raw.get("tutorial_seen", False))
 
+    def get_language(self) -> str:
+        with _lock:
+            raw = self._load_raw_config()
+            lang = str(raw.get("language", "tr")).strip().lower()
+            return "en" if lang == "en" else "tr"
+
     def get_gemini_model(self) -> str:
         with _lock:
             raw = self._load_raw_config()
@@ -145,6 +151,7 @@ class ConfigService:
             "unrar_path": self.get_unrar_path(),
             "remote_archive_url": self.get_remote_archive_url(),
             "tutorial_seen": self.get_tutorial_seen(),
+            "language": self.get_language(),
             "has_api_key": bool(api_key),
             "api_key_source": source,
             "api_key_masked": mask_api_key(api_key) if api_key else "",
@@ -160,6 +167,7 @@ class ConfigService:
         unrar_path: str | None = None,
         remote_archive_url: str | None = None,
         tutorial_seen: bool | None = None,
+        language: str | None = None,
     ) -> dict[str, Any]:
         with _lock:
             raw = self._load_raw_config()
@@ -187,6 +195,11 @@ class ConfigService:
 
             if tutorial_seen is not None:
                 raw["tutorial_seen"] = bool(tutorial_seen)
+
+            if language is not None:
+                norm_lang = str(language).strip().lower()
+                if norm_lang in ("tr", "en"):
+                    raw["language"] = norm_lang
 
             _write_json(CONFIG_FILE, raw)
 
