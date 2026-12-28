@@ -23,7 +23,7 @@
 
  Kaynak Koddan Çalıştırma
 ```bash
-git clone [https://github.com/Es-Ura/CizgiKutuphane.git](https://github.com/Es-Ura/CizgiKutuphane.git)
+git clone https://github.com/Es-Ura/CizgiKutuphane.git
 cd CizgiKutuphane
 pip install -r requirements.txt
 python desktop.py
