@@ -27,6 +27,7 @@ git clone [https://github.com/Es-Ura/CizgiKutuphane.git](https://github.com/Es-U
 cd CizgiKutuphane
 pip install -r requirements.txt
 python desktop.py
+```
 
 # 📚 Çizgi Kütüphane (Comic Library Reader)
 
@@ -51,3 +52,4 @@ git clone https://github.com/Es-Ura/CizgiKutuphane.git
 cd CizgiKutuphane
 pip install -r requirements.txt
 python desktop.py
+```
